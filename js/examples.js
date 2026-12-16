@@ -1,0 +1,502 @@
+// サンプルプロジェクト
+import { getDef, BB_ROWS, BB_RAILS, G } from './components.js';
+import { keyPos } from './sim.js';
+
+const BBX = 580, BBY = 80;
+
+function hole(name) {
+  const m = /^([a-j]|[TB][+-])(\d+)$/.exec(name);
+  const y = m[1].length === 1 ? BB_ROWS[m[1]] : BB_RAILS[m[1]];
+  return [BBX + (+m[2] - 1) * G, BBY + y];
+}
+function P(id, type, at, props = {}, rot = 0) {
+  const [x, y] = typeof at === 'string' ? hole(at) : at;
+  return { id, type, x, y, rot, props: { ...getDef(type).defaults, ...props } };
+}
+const bb = (h) => 'bb|' + h;
+const mcu = (p) => 'mcu|' + p;
+let wid = 0;
+/** route: { up: y } / { down: y } で、ピン → y → 目的のx → 目的ピン の直角配線 */
+function W(a, b, color, route) {
+  return { id: 'w' + ++wid, a, b, color, route };
+}
+function build(name, parts, wires, code) {
+  const project = { version: 1, name, parts, wires: [], code: code.trim() + '\n' };
+  project.parts = parts;
+  for (const w of wires) {
+    const pa = keyPos(project, w.a), pb = keyPos(project, w.b);
+    if (!pa || !pb) throw new Error('bad wire ' + w.a + ' ' + w.b);
+    let pts = [];
+    if (w.route && w.route.y != null) pts = [[pa[0], w.route.y], [w.route.x ?? pb[0], w.route.y]];
+    if (w.route && w.route.pts) pts = w.route.pts;
+    if (w.route && w.route.x != null && w.route.y != null) pts.push([w.route.x, pb[1]]);
+    project.wires.push({ id: w.id, a: w.a, b: w.b, color: w.color, pts });
+  }
+  return project;
+}
+
+const MCU = () => P('mcu', 'mcu', [40, 80]);
+const BB = () => P('bb', 'breadboard', [BBX, BBY]);
+const GND_TOP = () => W(mcu('GND1'), bb('T-30'), 'black', { y: 10 });
+// LED + 抵抗（D9, 10列目）
+const ledOnD9 = (color = 'red') => [
+  [P('r1', 'resistor', 'b10', { r: 220 }), P('led1', 'led', 'e14', { color })],
+  [W(mcu('D9'), bb('a10'), 'orange', { y: 40 }), W(bb('a15'), bb('T-15'), 'black')],
+];
+// 下側の電源レールとA0配線
+const bottomPower = (c5 = 30, cg = 29) => [
+  W(mcu('5V'), bb('B+' + c5), 'red', { y: 480 }),
+  W(mcu('GND2'), bb('B-' + cg), 'black', { y: 460 }),
+];
+
+export const EXAMPLES = [];
+function ex(id, title, desc, make) { EXAMPLES.push({ id, title, desc, make }); }
+
+ex('blink', '1. Lチカ（ボード上のLED）', 'はじめの一歩。13番ピンにつながったLEDを点滅させます。', () =>
+  build('Lチカ', [MCU()], [], `
+// Lチカ: ボード上の LED（13番ピン）を点滅させます
+// ▶ 実行 を押してみよう。delay の数字を変えると速さが変わります。
+
+void setup() {
+  pinMode(LED_BUILTIN, OUTPUT);   // 13番ピンを出力に
+}
+
+void loop() {
+  digitalWrite(LED_BUILTIN, HIGH); // 点灯
+  delay(500);                      // 0.5秒待つ
+  digitalWrite(LED_BUILTIN, LOW);  // 消灯
+  delay(500);
+}
+`));
+
+ex('led', '2. LEDと抵抗（ブレッドボード）', 'D9 → 抵抗 → LED → GND。抵抗を外すとどうなる？', () => {
+  const [parts, wires] = ledOnD9('red');
+  return build('LEDと抵抗', [MCU(), BB(), ...parts], [...wires, GND_TOP()], `
+// ブレッドボードの LED を点滅させます
+// 回路: D9 → 220Ω → LED(+) → LED(−) → GND
+// ヒント: 抵抗を選んで値を変えると明るさが変わります。
+//         抵抗を削除して LED を直結すると…焼損します！
+
+const int LED_PIN = 9;
+
+void setup() {
+  pinMode(LED_PIN, OUTPUT);
+  Serial.begin(9600);
+  Serial.println("LED blink start");
+}
+
+void loop() {
+  digitalWrite(LED_PIN, HIGH);
+  Serial.println("ON");
+  delay(1000);
+  digitalWrite(LED_PIN, LOW);
+  Serial.println("OFF");
+  delay(1000);
+}
+`);
+});
+
+ex('button', '3. ボタンでLED', 'INPUT_PULLUP を使ったスイッチ入力。押している間だけ点灯。', () => {
+  const [parts, wires] = ledOnD9('green');
+  return build('ボタンでLED', [MCU(), BB(), ...parts, P('sw1', 'button', 'e3')],
+    [...wires, W(mcu('D2'), bb('a3'), 'blue', { y: 50 }), W(bb('a5'), bb('T-5'), 'black'), GND_TOP()], `
+// ボタンを押している間だけ LED を点灯します
+// ボタンの赤いキャップをクリック（長押し）してみよう。
+// INPUT_PULLUP: 押していないと HIGH、押すと GND につながり LOW になります。
+
+const int BUTTON_PIN = 2;
+const int LED_PIN = 9;
+int lastState = HIGH;
+
+void setup() {
+  pinMode(BUTTON_PIN, INPUT_PULLUP);
+  pinMode(LED_PIN, OUTPUT);
+  Serial.begin(9600);
+}
+
+void loop() {
+  int state = digitalRead(BUTTON_PIN);
+  if (state == LOW) {
+    digitalWrite(LED_PIN, HIGH);
+  } else {
+    digitalWrite(LED_PIN, LOW);
+  }
+  if (state != lastState) {
+    Serial.println(state == LOW ? "押された！" : "離された");
+    lastState = state;
+  }
+  delay(10);
+}
+`);
+});
+
+ex('pot', '4. ボリュームで明るさ調整', 'analogRead で読んだ値を analogWrite(PWM) で LED の明るさに。', () => {
+  const [parts, wires] = ledOnD9('blue');
+  return build('ボリュームで明るさ', [MCU(), BB(), ...parts, P('pot1', 'pot', 'h20', { value: 0.3 })],
+    [...wires, GND_TOP(), ...bottomPower(),
+      W(bb('j20'), bb('B-20'), 'black'), W(bb('j22'), bb('B+22'), 'red'),
+      W(bb('j21'), mcu('A0'), 'yellow', { pts: [[980, 440], [320, 440]] })], `
+// ボリューム（可変抵抗）で LED の明るさを変えます
+// つまみをドラッグして回してみよう。値はシリアルモニタに表示されます。
+
+const int POT_PIN = A0;
+const int LED_PIN = 9;   // ~ が付いた PWM ピン
+
+void setup() {
+  pinMode(LED_PIN, OUTPUT);
+  Serial.begin(9600);
+}
+
+void loop() {
+  int value = analogRead(POT_PIN);          // 0〜1023
+  int brightness = map(value, 0, 1023, 0, 255);
+  analogWrite(LED_PIN, brightness);         // 0〜255
+  Serial.print("A0 = ");
+  Serial.print(value);
+  Serial.print("  電圧 = ");
+  Serial.print(value * 5.0 / 1023.0);
+  Serial.println(" V");
+  delay(200);
+}
+`);
+});
+
+ex('traffic', '5. 信号機', '3つのLEDを順番に点灯。配列と関数の練習。', () => {
+  const parts = [MCU(), BB()];
+  const wires = [GND_TOP()];
+  const conf = [['red', 3, 'D10', 40], ['yellow', 11, 'D11', 30], ['green', 19, 'D12', 20]];
+  conf.forEach(([color, c, pin, lane], i) => {
+    parts.push(P('r' + i, 'resistor', 'b' + c, { r: 220 }), P('led' + i, 'led', 'e' + (c + 4), { color }));
+    wires.push(W(mcu(pin), bb('a' + c), ['#e53935', '#fdd835', '#43a047'][i], { y: lane }), W(bb('a' + (c + 5)), bb('T-' + (c + 5)), 'black'));
+  });
+  return build('信号機', parts, wires, `
+// 信号機: 赤 → 青(緑) → 黄 → 赤 … を繰り返します
+
+const int RED = 10;
+const int YELLOW = 11;
+const int GREEN = 12;
+
+void light(int pin, int ms) {
+  digitalWrite(RED, LOW);
+  digitalWrite(YELLOW, LOW);
+  digitalWrite(GREEN, LOW);
+  digitalWrite(pin, HIGH);
+  delay(ms);
+}
+
+void setup() {
+  pinMode(RED, OUTPUT);
+  pinMode(YELLOW, OUTPUT);
+  pinMode(GREEN, OUTPUT);
+}
+
+void loop() {
+  light(RED, 3000);
+  light(GREEN, 3000);
+  // 黄色は点滅させてみる
+  for (int i = 0; i < 3; i++) {
+    light(YELLOW, 300);
+    digitalWrite(YELLOW, LOW);
+    delay(300);
+  }
+}
+`);
+});
+
+ex('seg7', '6. 7セグLEDでカウント', '0〜9 を表示。配列で点灯パターンを管理します。A0〜A2 もデジタル出力に使えます。', () =>
+  build('7セグカウンタ', [MCU(), BB(), P('seg', 'seg7', 'c12'), P('r1', 'resistor', 'i14', { r: 100 })], [
+    W(mcu('D5'), bb('a16'), '#7e57c2', { y: 20 }),
+    W(mcu('D4'), bb('a15'), '#26a69a', { y: 30 }),
+    W(mcu('D3'), bb('a13'), '#ef6c00', { y: 40 }),
+    W(mcu('D2'), bb('a12'), '#1e88e5', { y: 50 }),
+    W(mcu('A0'), bb('j15'), '#fdd835', { y: 500 }),
+    W(mcu('A1'), bb('j13'), '#43a047', { y: 480 }),
+    W(mcu('A2'), bb('j12'), '#ec407a', { y: 460 }),
+    W(bb('j18'), bb('B-18'), 'black'),
+    W(mcu('GND2'), bb('B-30'), 'black', { y: 520 }),
+  ], `
+// 7セグメントLEDで 0〜9 をカウントアップします
+// セグメント:    a
+//              f   b
+//                g
+//              e   c
+//                d
+
+//              a  b  c   d   e   f  g
+int segPins[] = {4, 5, A0, A1, A2, 3, 2};
+
+int digits[10][7] = {
+  {1,1,1,1,1,1,0}, // 0
+  {0,1,1,0,0,0,0}, // 1
+  {1,1,0,1,1,0,1}, // 2
+  {1,1,1,1,0,0,1}, // 3
+  {0,1,1,0,0,1,1}, // 4
+  {1,0,1,1,0,1,1}, // 5
+  {1,0,1,1,1,1,1}, // 6
+  {1,1,1,0,0,0,0}, // 7
+  {1,1,1,1,1,1,1}, // 8
+  {1,1,1,1,0,1,1}  // 9
+};
+
+void showDigit(int n) {
+  for (int i = 0; i < 7; i++) {
+    digitalWrite(segPins[i], digits[n][i]);
+  }
+}
+
+void setup() {
+  for (int i = 0; i < 7; i++) {
+    pinMode(segPins[i], OUTPUT);
+  }
+  Serial.begin(9600);
+}
+
+void loop() {
+  for (int n = 0; n < 10; n++) {
+    showDigit(n);
+    Serial.println(n);
+    delay(1000);
+  }
+}
+`));
+
+ex('servo', '7. サーボをボリュームで操作', 'Servo ライブラリ。ボリュームの角度にサーボが追従します。', () =>
+  build('サーボ', [MCU(), BB(), P('pot1', 'pot', 'h20', { value: 0.5 }), P('sv', 'servo', [1240, 400])], [
+    ...bottomPower(27, 26),
+    W(bb('j20'), bb('B-20'), 'black'), W(bb('j22'), bb('B+22'), 'red'),
+    W(bb('j21'), mcu('A0'), 'yellow', { pts: [[980, 440], [320, 440]] }),
+    W(bb('B-30'), 'sv|GND', '#7b4a1e'),
+    W(bb('B+30'), 'sv|VCC', 'red', { pts: [[1260, 380]] }),
+    W(mcu('D9'), 'sv|SIG', 'orange', { pts: [[260, 20], [1340, 20], [1340, 460], [1280, 460]] }),
+  ], `
+#include <Servo.h>
+
+// ボリュームを回すとサーボモーターの角度が変わります
+
+Servo myServo;
+
+void setup() {
+  myServo.attach(9);
+  Serial.begin(9600);
+}
+
+void loop() {
+  int value = analogRead(A0);
+  int angle = map(value, 0, 1023, 0, 180);
+  myServo.write(angle);
+  Serial.print("angle: ");
+  Serial.println(angle);
+  delay(50);
+}
+`));
+
+ex('buzzer', '8. ブザーでメロディ', 'tone() で音を鳴らします（🔊 をオンに）。ボタンを押すと演奏。', () =>
+  build('メロディ', [MCU(), BB(), P('sw1', 'button', 'e8'), P('bz', 'buzzer', 'e16')], [
+    W(mcu('D8'), bb('a16'), 'orange', { y: 20 }),
+    W(mcu('D2'), bb('a8'), 'blue', { y: 40 }),
+    W(bb('a10'), bb('T-10'), 'black'),
+    W(bb('a18'), bb('T-18'), 'black'),
+    GND_TOP(),
+  ], `
+// ボタンを押すとブザーで「きらきら星」を演奏します
+// 画面右上の 🔊 がオンになっているか確認してね
+
+#define NOTE_C4 262
+#define NOTE_D4 294
+#define NOTE_E4 330
+#define NOTE_F4 349
+#define NOTE_G4 392
+#define NOTE_A4 440
+
+const int BUZZER = 8;
+const int BUTTON = 2;
+
+int melody[] = {
+  NOTE_C4, NOTE_C4, NOTE_G4, NOTE_G4, NOTE_A4, NOTE_A4, NOTE_G4,
+  NOTE_F4, NOTE_F4, NOTE_E4, NOTE_E4, NOTE_D4, NOTE_D4, NOTE_C4
+};
+int beats[] = {1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 2};
+
+void playMelody() {
+  int n = sizeof(melody) / sizeof(melody[0]);
+  for (int i = 0; i < n; i++) {
+    int duration = 300 * beats[i];
+    tone(BUZZER, melody[i], duration * 0.9);
+    delay(duration);
+  }
+  noTone(BUZZER);
+}
+
+void setup() {
+  pinMode(BUTTON, INPUT_PULLUP);
+  Serial.begin(9600);
+  Serial.println("ボタンを押してね");
+}
+
+void loop() {
+  if (digitalRead(BUTTON) == LOW) {
+    Serial.println("♪ 演奏中...");
+    playMelody();
+  }
+}
+`));
+
+ex('ldr', '9. 光センサーで自動ライト', 'CdS と抵抗の分圧回路。暗くなると LED が点きます。', () => {
+  const [parts, wires] = ledOnD9('yellow');
+  return build('自動ライト', [MCU(), BB(), ...parts, P('ldr1', 'ldr', 'h20', { light: 0.7 }), P('r2', 'resistor', 'i22', { r: 10000 })],
+    [...wires, GND_TOP(), ...bottomPower(),
+      W(bb('j20'), bb('B+20'), 'red'),
+      W(bb('j22'), mcu('A0'), 'yellow', { pts: [[1000, 440], [320, 440]] }),
+      W(bb('j26'), bb('B-26'), 'black')], `
+// 光センサー(CdS)で周りが暗くなったら LED を点けます
+// CdS の☀マークをドラッグして明るさを変えてみよう。
+// 回路: 5V → CdS → A0 → 10kΩ → GND （明るいほど A0 の電圧が上がる）
+
+const int SENSOR = A0;
+const int LED_PIN = 9;
+const int THRESHOLD = 400;   // これより暗いと点灯
+
+void setup() {
+  pinMode(LED_PIN, OUTPUT);
+  Serial.begin(9600);
+}
+
+void loop() {
+  int light = analogRead(SENSOR);
+  Serial.print("明るさ: ");
+  Serial.println(light);
+
+  if (light < THRESHOLD) {
+    // 暗いほど明るく光らせる
+    int b = map(light, 0, THRESHOLD, 255, 30);
+    analogWrite(LED_PIN, b);
+  } else {
+    analogWrite(LED_PIN, 0);
+  }
+  delay(200);
+}
+`);
+});
+
+ex('battery', '10. 電池とLED（マイコンなし）', '電池・スイッチ・抵抗・LED の基本回路。電圧計と電流計で測ってみよう。', () =>
+  build('電池とLED', [
+    P('bat', 'battery', [80, 320], { v: 9 }),
+    P('sw', 'switch', [220, 200], { on: true }),
+    P('am', 'ammeter', [320, 200]),
+    P('r1', 'resistor', [420, 200], { r: 1000 }),
+    P('led', 'led', [560, 200], { color: 'green' }),
+    P('vm', 'voltmeter', [440, 280]),
+  ], [
+    W('bat|+', 'sw|1', 'red', { pts: [[160, 200]] }),
+    W('sw|2', 'am|+', 'red'),
+    W('am|-', 'r1|1', 'red'),
+    W('r1|2', 'led|A', 'red'),
+    W('led|K', 'bat|-', 'black', { pts: [[640, 200], [640, 420], [80, 420]] }),
+    W('vm|+', 'r1|1', '#e53935'),
+    W('vm|-', 'r1|2', '#333'),
+  ], `
+// この回路はマイコンを使いません（コードは不要です）。
+// 電池をつなぐだけで回路は常にシミュレーションされています。
+//
+// やってみよう:
+//  ・スイッチをクリックして ON/OFF
+//  ・抵抗の値を 1kΩ → 330Ω → 100Ω と変えて、電流計の値と LED の明るさを比べる
+//  ・オームの法則: 電圧計の値(V) ÷ 抵抗(Ω) = 電流(A) になっているか確かめる
+//  ・抵抗を 10Ω にすると…？
+
+void setup() {
+}
+
+void loop() {
+}
+`));
+
+ex('rgb', '11. RGB LEDで虹色', '3色を PWM で混ぜてフルカラー表示。', () =>
+  build('RGB LED', [MCU(), BB(),
+    P('rgb', 'rgbled', 'i20'),
+    P('rr', 'resistor', 'c20', { r: 220 }, 1), P('rg', 'resistor', 'c22', { r: 220 }, 1), P('rb', 'resistor', 'c23', { r: 220 }, 1),
+  ], [
+    W(mcu('D11'), bb('a23'), '#1e88e5', { y: 20 }),
+    W(mcu('D10'), bb('a22'), '#43a047', { y: 30 }),
+    W(mcu('D9'), bb('a20'), '#e53935', { y: 40 }),
+    W(bb('j21'), bb('B-21'), 'black'),
+    W(mcu('GND2'), bb('B-1'), 'black', { y: 440 }),
+  ], `
+// RGB LED で虹色にゆっくり変化させます
+// R=9, G=10, B=11 番ピン（すべて PWM 対応）
+
+const int R_PIN = 9;
+const int G_PIN = 10;
+const int B_PIN = 11;
+
+void setColor(int r, int g, int b) {
+  analogWrite(R_PIN, r);
+  analogWrite(G_PIN, g);
+  analogWrite(B_PIN, b);
+}
+
+void setup() {
+  pinMode(R_PIN, OUTPUT);
+  pinMode(G_PIN, OUTPUT);
+  pinMode(B_PIN, OUTPUT);
+}
+
+void loop() {
+  for (int h = 0; h < 360; h += 3) {
+    // 色相 h を RGB に変換
+    float x = (1 - abs(fmod(h / 60.0, 2) - 1)) * 255;
+    if (h < 60)       setColor(255, x, 0);
+    else if (h < 120) setColor(x, 255, 0);
+    else if (h < 180) setColor(0, 255, x);
+    else if (h < 240) setColor(0, x, 255);
+    else if (h < 300) setColor(x, 0, 255);
+    else              setColor(255, 0, x);
+    delay(30);
+  }
+}
+`));
+
+ex('serial', '12. シリアル通信でLED操作', 'シリアルモニタから "on" / "off" を送って LED を操作します。', () => {
+  const [parts, wires] = ledOnD9('red');
+  return build('シリアル通信', [MCU(), BB(), ...parts], [...wires, GND_TOP()], `
+// シリアルモニタの入力欄に on / off と入力して送信してみよう
+
+const int LED_PIN = 9;
+
+void setup() {
+  pinMode(LED_PIN, OUTPUT);
+  Serial.begin(9600);
+  Serial.println("コマンド: on / off / blink");
+}
+
+void loop() {
+  if (Serial.available() > 0) {
+    String cmd = Serial.readStringUntil('\\n');
+    cmd.trim();   // 前後の空白を取り除く
+    if (cmd == "on") {
+      digitalWrite(LED_PIN, HIGH);
+      Serial.println("LED ON");
+    } else if (cmd == "off") {
+      digitalWrite(LED_PIN, LOW);
+      Serial.println("LED OFF");
+    } else if (cmd == "blink") {
+      for (int i = 0; i < 5; i++) {
+        digitalWrite(LED_PIN, HIGH);
+        delay(200);
+        digitalWrite(LED_PIN, LOW);
+        delay(200);
+      }
+      Serial.println("done");
+    } else {
+      Serial.print("不明なコマンド: ");
+      Serial.println(cmd);
+    }
+  }
+}
+`);
+});
+
+export function getExample(id) {
+  const e = EXAMPLES.find((x) => x.id === id);
+  return e ? e.make() : null;
+}
