@@ -73,7 +73,8 @@
     <div id="status" class="status"></div>
     <div id="warnings" class="warnings"></div>
     <div id="tip" class="tip hidden"></div>
-    <div id="draft-hint" class="draft-hint hidden">配線中: 接続先のピンをクリック ／ 空白クリックで折れ点 ／ Esc・右クリックで取り消し</div>
+    <div id="draft-hint" class="draft-hint hidden"><span>配線中: 接続先のピンをクリック ／ 空白クリックで折れ点</span><button id="draft-cancel" class="btn small">✕ 取り消し</button></div>
+    <div id="sel-bar" class="sel-bar hidden"><button class="btn" data-cmd="rotate" title="回転 (R)">⟳ 回転</button><button class="btn" data-cmd="dup" title="複製 (Ctrl+D)">⧉ 複製</button><button class="btn" data-cmd="delete" title="削除 (Delete)">🗑 削除</button><button class="btn m-only" data-cmd="props" title="値や色を変える">⚙ 設定</button></div>
   </section>
 
   <div class="splitter" id="splitter" title="ドラッグで幅を変更"></div>
@@ -90,6 +91,7 @@
     </form>
   </section>
 </main>
+<nav id="mnav" class="mnav"><button data-view="parts">🧩 部品</button><button data-view="circuit" class="on">🔌 回路</button><button data-view="code">📝 コード</button></nav>
 
 <div id="help" class="modal hidden" role="dialog" aria-modal="true">
   <div class="modal-box">
@@ -105,7 +107,7 @@
           <li><b>ピン（端子）をクリック → 別のピンをクリック</b>で配線。途中の空白クリックで折れ点</li>
           <li>部品の足をブレッドボードの穴に重ねると自動でつながります</li>
           <li>ピンにマウスを乗せると、つながっている穴がすべて光り、電圧が表示されます</li>
-          <li>ホイールで拡大縮小、空白ドラッグで移動</li>
+          <li>ホイールで拡大縮小、空白ドラッグで移動（スマホ・タブレットは2本指でピンチ）</li>
         </ul>
       </section>
       <section>

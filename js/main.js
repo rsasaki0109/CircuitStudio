@@ -150,6 +150,18 @@ function toWorld(cx, cy) {
   return [(cx - r.left - view.x) / view.z, (cy - r.top - view.y) / view.z];
 }
 const snap = (v) => Math.round(v / G) * G;
+/* スマホ: 下のタブで 部品 / 回路 / コード を切り替える */
+const isMobile = () => window.matchMedia('(max-width: 820px)').matches;
+let pendingFit = false;
+function setView(v) {
+  document.body.classList.remove('mv-parts', 'mv-circuit', 'mv-code');
+  document.body.classList.add('mv-' + v);
+  for (const b of document.querySelectorAll('#mnav [data-view]')) b.classList.toggle('on', b.dataset.view === v);
+  if (v === 'circuit' && pendingFit) fitView();
+}
+document.body.classList.add('mv-circuit');
+$('#mnav').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
+const COARSE = window.matchMedia && matchMedia('(pointer: coarse)').matches;
 
 function partTransform(p) { return `translate(${p.x} ${p.y}) rotate(${(p.rot || 0) * 90})`; }
 
@@ -191,7 +203,7 @@ function renderPins(all = true) {
       const [x, y] = pinAbs(p, pin);
       const key = p.id + '|' + pin.n;
       const s = (d.pinStyle === 'lead' ? `<circle class="pin-dot" cx="${x}" cy="${y}" r="2.2"/>` : '') +
-        `<circle class="pin-hit" data-pin="${esc(key)}" cx="${x}" cy="${y}" r="${isBB ? 6.5 : 7}"/>`;
+        `<circle class="pin-hit" data-pin="${esc(key)}" cx="${x}" cy="${y}" r="${isBB ? (COARSE ? 9 : 6.5) : (COARSE ? 11 : 7)}"/>`;
       if (isBB) b += s; else a += s;
     }
   }
@@ -276,7 +288,9 @@ function partBounds(p) {
 }
 function fitView() {
   const r = svg.getBoundingClientRect();
-  if (!project.parts.length || !r.width) { view.x = r.width / 2; view.y = r.height / 2; view.z = 1; applyView(); return; }
+  if (!r.width) { pendingFit = true; return; }
+  pendingFit = false;
+  if (!project.parts.length) { view.x = r.width / 2; view.y = r.height / 2; view.z = 1; applyView(); return; }
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const p of project.parts) { const b = partBounds(p); x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1]); x1 = Math.max(x1, b[2]); y1 = Math.max(y1, b[3]); }
   for (const w of project.wires) for (const [x, y] of w.pts || []) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
@@ -367,6 +381,7 @@ function draftColor() {
   return wireColor;
 }
 function startDraft(key, wpt) { draft = { from: key, pts: [], cur: wpt }; select(null); applyPinHighlight(); renderDraft(); }
+let lastWireAt = 0, lastPointerType = 'mouse';
 function finishDraft(key) {
   if (!draft) return;
   if (key === draft.from) { draft = null; renderDraft(); applyPinHighlight(); return; }
@@ -374,16 +389,47 @@ function finishDraft(key) {
   if (!exists) {
     snapshot();
     project.wires.push({ id: uid('w'), a: draft.from, b: key, color: draftColor(), pts: draft.pts });
+    lastWireAt = performance.now();
   }
   draft = null;
   commit();
 }
 function cancelDraft() { draft = null; renderDraft(); applyPinHighlight(); }
+$('#draft-cancel').addEventListener('click', cancelDraft);
 
 /* ============================== pointer ============================== */
 let drag = null; // {mode, ...}
 svg.addEventListener('contextmenu', (e) => { e.preventDefault(); if (draft) cancelDraft(); });
+// タッチ: 2本指でピンチズーム・パン
+const touches = new Map();
+function pinchState() {
+  const [a, b] = [...touches.values()];
+  const r = svg.getBoundingClientRect();
+  return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, cx: (a.x + b.x) / 2 - r.left, cy: (a.y + b.y) / 2 - r.top };
+}
+function endDragForPinch() {
+  const d = drag;
+  drag = null;
+  if (!d) return;
+  if (d.mode === 'part' && d.moved) commit();
+  else if (d.mode === 'press') { sim.ui(d.part).pressed = false; sim.dirty = true; }
+  else if (d.mode === 'knob') save();
+  else if (d.mode === 'wire' && draft && !draft.pts.length) cancelDraft();
+}
 svg.addEventListener('pointerdown', (e) => {
+  lastPointerType = e.pointerType;
+  if (e.pointerType === 'touch') {
+    if (e.isPrimary) touches.clear(); // 新しいジェスチャー（取りこぼした指の情報を捨てる）
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 2) {
+      endDragForPinch();
+      const st = pinchState();
+      drag = { mode: 'pinch', d0: st.d, z0: view.z, wx: (st.cx - view.x) / view.z, wy: (st.cy - view.y) / view.z };
+      svg.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (touches.size > 2) return;
+  }
   svg.focus({ preventScroll: true });
   const [wx, wy] = toWorld(e.clientX, e.clientY);
   const t = e.target;
@@ -466,6 +512,16 @@ function startAct(part, act, e) {
   svg.setPointerCapture(e.pointerId);
 }
 svg.addEventListener('pointermove', (e) => {
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (drag && drag.mode === 'pinch') {
+    if (touches.size < 2) return;
+    const st = pinchState();
+    view.z = Math.min(4, Math.max(0.15, (drag.z0 * st.d) / drag.d0));
+    view.x = st.cx - drag.wx * view.z;
+    view.y = st.cy - drag.wy * view.z;
+    applyView();
+    return;
+  }
   mouseClient = { x: e.clientX, y: e.clientY };
   const [wx, wy] = toWorld(e.clientX, e.clientY);
   if (draft) { draft.cur = [wx, wy]; renderDraft(); }
@@ -494,6 +550,8 @@ svg.addEventListener('pointermove', (e) => {
   }
 });
 svg.addEventListener('pointerup', (e) => {
+  touches.delete(e.pointerId);
+  if (drag && drag.mode === 'pinch') { if (!touches.size) drag = null; return; }
   const d = drag;
   drag = null;
   svg.classList.remove('panning');
@@ -514,7 +572,8 @@ svg.addEventListener('pointerup', (e) => {
     }
   }
 });
-svg.addEventListener('pointercancel', () => {
+svg.addEventListener('pointercancel', (e) => {
+  touches.delete(e.pointerId);
   if (drag && drag.mode === 'press') { sim.ui(drag.part).pressed = false; sim.dirty = true; }
   drag = null;
 });
@@ -530,6 +589,8 @@ svg.addEventListener('wheel', (e) => {
 }, { passive: false });
 svg.addEventListener('dblclick', (e) => {
   const wireEl = e.target.closest('[data-wire]');
+  // タッチの連続タップや、作った直後の配線は消さない
+  if (lastPointerType === 'touch' || performance.now() - lastWireAt < 600) return;
   if (wireEl && !draft) { select({ kind: 'wire', id: wireEl.dataset.wire }); deleteSelection(); }
 });
 
@@ -577,6 +638,7 @@ function buildPalette() {
     item.innerHTML = `<svg viewBox="${bb.x - pad} ${bb.y - pad} ${bb.w + pad * 2} ${bb.h + pad * 2}">${d.svg(dummy, sim.accessor(dummy))}</svg><span>${esc(d.label)}</span>`;
     item.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/x-part', type); e.dataTransfer.setData('text/plain', type); });
     item.addEventListener('click', () => {
+      if (isMobile()) setView('circuit');
       const r = svg.getBoundingClientRect();
       const [wx, wy] = toWorld(r.left + r.width / 2 + (Math.random() - 0.5) * 80, r.top + r.height / 2 + (Math.random() - 0.5) * 80);
       addPart(type, wx, wy);
@@ -600,7 +662,15 @@ function buildPalette() {
 }
 
 let propSnap = false;
+function updateSelBar() {
+  const bar = $('#sel-bar');
+  const p = selectedPart(), w = selectedWire();
+  bar.classList.toggle('hidden', !p && !w);
+  bar.querySelector('[data-cmd=rotate]').hidden = !p;
+  bar.querySelector('[data-cmd=dup]').hidden = !p || p.type === 'mcu';
+}
 function renderProps() {
+  updateSelBar();
   const el = $('#props');
   propSnap = false;
   const p = selectedPart();
@@ -638,7 +708,8 @@ function renderProps() {
 <li>部品の足をブレッドボードの穴に重ねると接続</li>
 <li><kbd>R</kbd> 回転 / <kbd>Del</kbd> 削除 / ダブルクリックで配線削除</li>
 <li>ピンにカーソルを合わせると電圧と接続先を表示</li>
-<li>▶ 実行中もボタンやつまみを操作できます</li></ul></div>`;
+<li>▶ 実行中もボタンやつまみを操作できます</li>
+<li>スマホ・タブレット: 2本指でズーム・移動</li></ul></div>`;
   }
 }
 const fmtRange = (f, v) => (f && f.fmt ? f.fmt(+v) : Math.round(v * 100) + '%');
@@ -693,6 +764,14 @@ function applyProp(target) {
 }
 $('#props').addEventListener('input', (e) => applyProp(e.target));
 $('#props').addEventListener('change', (e) => { applyProp(e.target); propSnap = false; });
+$('#sel-bar').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-cmd]');
+  if (!b) return;
+  if (b.dataset.cmd === 'rotate') rotateSelection();
+  else if (b.dataset.cmd === 'props') { setView('parts'); $('#props').scrollIntoView({ block: 'start' }); }
+  else if (b.dataset.cmd === 'delete') deleteSelection();
+  else if (b.dataset.cmd === 'dup') duplicateSelection();
+});
 $('#props').addEventListener('click', (e) => {
   const sw = e.target.closest('[data-color]');
   if (sw) { const w = selectedWire(); if (w) { snapshot(); w.color = sw.dataset.color; renderWires(); renderProps(); save(); } return; }
@@ -777,6 +856,7 @@ async function run() {
   if (lesson && !lessonPassed) setLessonStatus('確認中…');
   serialWrite(`--- 実行開始 ${new Date().toLocaleTimeString()} ---\n`, 'sys');
   if (!sim.mcuPart()) serialWrite('（マイコンボードが配置されていません。回路のみ動作します）\n', 'warn');
+  if (isMobile()) setView('circuit');
   const ok = await runtime.start(editor.value);
   setRunningUI(ok);
   if (ok) svg.focus({ preventScroll: true });
@@ -1008,6 +1088,7 @@ function renderLesson() {
 ${lesson.answer ? `<details><summary>👀 答えを見る</summary><pre>${esc(lesson.answer)}</pre></details>` : ''}
 </div>
 <div class="l-status" id="l-status"></div>`;
+  lessonMsg = '';
   if (lessonPassed) showLessonDone();
   else setLessonStatus(runtime.running ? '確認中…' : '▶ 実行 して確かめよう');
 }

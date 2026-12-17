@@ -117,7 +117,9 @@ code { font-family: var(--mono); font-size: 12px; background: #243041; padding: 
 .tip { position: absolute; pointer-events: none; background: #0c1117; border: 1px solid #3b4b60; padding: 4px 8px; border-radius: 6px; font-size: 12px; white-space: nowrap; z-index: 5; box-shadow: 0 4px 12px rgba(0,0,0,.4); }
 .tip b { color: var(--accent); }
 .tip .v { font-family: var(--mono); color: #ffd54f; }
-.draft-hint { position: absolute; top: 10px; right: 10px; background: rgba(25, 60, 40, .92); border: 1px solid #3ddc84; color: #c9f7da; padding: 5px 10px; border-radius: 8px; font-size: 12px; pointer-events: none; }
+.draft-hint { position: absolute; top: 10px; right: 10px; display: flex; align-items: center; gap: 8px; background: rgba(25, 60, 40, .92); border: 1px solid #3ddc84; color: #c9f7da; padding: 4px 6px 4px 10px; border-radius: 8px; font-size: 12px; z-index: 6; }
+.sel-bar { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); display: flex; gap: 6px; padding: 5px; background: rgba(25, 33, 44, .95); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.35); z-index: 6; }
+button, select, .pal-item, .tab { touch-action: manipulation; }
 .hidden { display: none !important; }
 
 /* ---------- right pane ---------- */
@@ -132,7 +134,7 @@ code { font-family: var(--mono); font-size: 12px; background: #243041; padding: 
 .plotter { flex: 1 1 40%; min-height: 80px; position: relative; background: #0d1218; }
 .plotter canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .tabs { display: flex; gap: 2px; }
-.tab { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); font: inherit; font-weight: 600; padding: 2px 6px; cursor: pointer; }
+.tab { white-space: nowrap; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); font: inherit; font-weight: 600; padding: 2px 6px; cursor: pointer; }
 .tab:hover { color: var(--text); }
 .tab.on { color: var(--text); border-bottom-color: var(--accent); }
 .serial .err { color: #ff8a80; }
@@ -213,16 +215,30 @@ code { font-family: var(--mono); font-size: 12px; background: #243041; padding: 
   .brand { font-size: 0; gap: 0; }
   .brand .logo { font-size: 15px; }
 }
+.mnav, .m-only { display: none !important; }
 @media (max-width: 820px) {
-  html, body { overflow: auto; }
-  .layout { flex-direction: column; height: auto; }
-  .sidebar { width: auto; max-height: 220px; }
-  .palette { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }
-  .stage { height: 60vh; flex: none; }
-  .splitter { display: none; }
-  .right { width: auto; height: 80vh; }
+  body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+  .topbar { flex: none; overflow-x: auto; gap: 8px; }
+  .speed { font-size: 0; gap: 0; }
+  .speed select { font-size: 13px; }
+  .layout { flex: 1; min-height: 0; height: auto; }
+  .layout > .sidebar, .layout > .stage, .layout > .right, .splitter { display: none; }
+  body.mv-parts .layout > .sidebar { display: block; width: 100%; flex: 1; }
+  body.mv-circuit .layout > .stage { display: block; flex: 1; }
+  body.mv-code .layout > .right { display: flex; width: 100%; flex: 1; }
+  .palette { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); }
+  .mnav { display: flex !important; flex: none; height: 54px; background: var(--panel); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+  .mnav button { flex: 1; background: none; border: 0; color: var(--muted); font-size: 14px; font-weight: 600; border-top: 3px solid transparent; }
+  .mnav button.on { color: var(--text); border-top-color: var(--accent); background: var(--panel2); }
+  .m-only { display: inline-block !important; }
   .help-cols { grid-template-columns: 1fr; }
   .lesson { width: auto; right: 10px; max-height: 45%; }
+  .draft-hint span { display: none; }
+  .sel-bar { bottom: 34px; left: 8px; transform: none; }
+  .sel-bar .btn { padding: 5px 8px; }
+  .toast { bottom: 76px; }
+  #autoscroll-wrap { display: none; }
+  .zoom-ctl { bottom: 34px; }
 }
 .code-wrap pre code { background: none; padding: 0; font: inherit; border-radius: 0; }
 .lcd-t { font: bold 21px var(--mono); fill: #10220a; text-anchor: middle; }
