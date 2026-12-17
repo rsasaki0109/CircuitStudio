@@ -1,5 +1,5 @@
 // ネットリスト構築と DC 回路ソルバー（節点解析 + 区分線形ダイオード）
-import { getDef, LED_MAX_I, mcuPinName } from './components.js';
+import { getDef, LED_MAX_I, mcuPinName, ultrasonicCm } from './components.js';
 
 /* ------------------------------ geometry ------------------------------ */
 const pinMapCache = new Map();
@@ -304,7 +304,16 @@ export class Sim {
     const ni = (pin) => this.net.netOf.get(pid + '|' + pin);
     const rt = this.runtime && this.runtime.running ? this.runtime : null;
     return {
+      rt,
       ui: this.ui(part),
+      /** 部品のピンがつながっているマイコンのピン番号（なければ -1） */
+      mcuPinOf: (pin) => {
+        const i = ni(pin);
+        if (i === undefined) return -1;
+        for (let k = 0; k < 20; k++) if (this.mcuNet(k) === i) return k;
+        return -1;
+      },
+      powered: (vcc, gnd, min = 4) => !!v && (ni(vcc) !== undefined ? v.avgV[ni(vcc)] : 0) - (ni(gnd) !== undefined ? v.avgV[ni(gnd)] : 0) > min,
       V: (pin) => { const i = ni(pin); return v && i !== undefined ? v.avgV[i] : 0; },
       Vpk: (a, b) => {
         if (!v) return 0;
@@ -330,6 +339,20 @@ export class Sim {
         return null;
       },
     };
+  }
+  /** 超音波センサーの ECHO がつながったピンで pulseIn したときのパルス幅(µs) */
+  echoPulse(pinNum) {
+    const rt = this.runtime;
+    if (!this.view || this.dirty) this.frame(0);
+    for (const part of this.project.parts) {
+      if (part.type !== 'ultrasonic') continue;
+      const r = this.accessor(part);
+      if (r.mcuPinOf('ECHO') !== pinNum || !r.powered('VCC', 'GND')) continue;
+      const trig = r.mcuPinOf('TRIG');
+      if (trig < 0 || !rt || rt.pins[trig].mode !== 1) return 0;
+      return Math.round(ultrasonicCm(part) * 58.3);
+    }
+    return 0;
   }
   netVoltage(key) {
     const i = this.net.netOf.get(key);

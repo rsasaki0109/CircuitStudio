@@ -126,5 +126,30 @@ await test('analogRead: ボリューム 25% で約 256', async () => {
   assert.ok(Math.abs(+out.trim() - 256) <= 1, out);
 });
 
+await test('LCD・超音波センサー・温度センサーのサンプル', async () => {
+  const { getExample } = await import('../js/examples.js');
+  const { getDef } = await import('../js/components.js');
+  const run = async (id, ms) => {
+    const p = getExample(id);
+    const sim = new Sim();
+    sim.setProject(p);
+    let out = '';
+    const rt = new Runtime(sim, { serial: (s) => (out += s), error: (m) => { throw new Error(m); }, warn() {}, stopped() {} });
+    await rt.start(p.code);
+    for (let t = 0; t < ms; t += 16) { await rt.runFrame(16); sim.frame(16); }
+    const lcd = p.parts.find((x) => x.type === 'lcd');
+    const screen = lcd ? getDef('lcd').screen(lcd, sim.accessor(lcd)) : null;
+    const lines = screen ? [...screen.lines] : null;
+    rt.stop();
+    return { out, lines };
+  };
+  const a = await run('lcd', 300);
+  assert.equal(a.lines[0].trim(), 'Hello, World!');
+  const b = await run('ultrasonic', 300);
+  assert.match(b.out, /^距離: 27 cm/);
+  const c = await run('thermo', 300);
+  assert.equal(c.lines[0].trim(), 'Temp: 24.8 C');
+});
+
 console.log(`\n${n} tests passed`);
 process.exit(0);

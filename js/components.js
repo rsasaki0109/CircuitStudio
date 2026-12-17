@@ -492,4 +492,126 @@ function meter(fill, stroke, val, unit) {
 <text x="20" y="50" class="part-t">${unit}</text><text x="-6" y="7" class="pin-t" fill="#d32f2f">+</text><text x="46" y="7" class="pin-t">−</text>`;
 }
 
-export const PALETTE = ['mcu', 'breadboard', 'resistor', 'led', 'rgbled', 'button', 'switch', 'pot', 'ldr', 'battery', 'buzzer', 'motor', 'servo', 'seg7', 'voltmeter', 'ammeter'];
+/* ------------------------------------------------------------------ */
+/* モジュール・センサー                                                 */
+/* ------------------------------------------------------------------ */
+export const ultrasonicCm = (part) => Math.round(2 + 398 * Math.pow(clamp01(+part.props.dist || 0), 2));
+export const tempC = (part) => Math.round(-20 + 100 * clamp01(+part.props.t || 0));
+
+def('lcd', {
+  label: 'LCD 16×2 (I2C)', cat: '出力', desc: 'LiquidCrystal_I2C で文字を表示。SDA→A4、SCL→A5、VCC→5V、GND→GND。',
+  pins: [{ n: 'GND', x: 0, y: 0, l: 'GND' }, { n: 'VCC', x: 20, y: 0, l: 'VCC (5V)' }, { n: 'SDA', x: 40, y: 0, l: 'SDA (→ A4)' }, { n: 'SCL', x: 60, y: 0, l: 'SCL (→ A5)' }],
+  bbox: { x: -24, y: -124, w: 328, h: 128 },
+  defaults: { addr: 0x27 },
+  props: [{ k: 'addr', label: 'I2C アドレス', type: 'select', options: [[0x27, '0x27'], [0x3f, '0x3F']] }],
+  stamp(p, c) {
+    const vcc = c.n('VCC');
+    c.R(vcc, c.n('GND'), 250);
+    c.R(c.n('SDA'), vcc, 10000);
+    c.R(c.n('SCL'), vcc, 10000);
+  },
+  screen(p, r) {
+    if (!r.powered('VCC', 'GND') || !r.rt) return null;
+    if (r.mcuPinOf('SDA') !== 18 || r.mcuPinOf('SCL') !== 19) return null;
+    const st = r.rt.lcds.get(+p.props.addr);
+    return st && st.ready ? st : null;
+  },
+  warn(p, r) {
+    if (!r.rt || !r.rt.lcds.size || !r.powered('VCC', 'GND')) return [];
+    if (r.mcuPinOf('SDA') !== 18 || r.mcuPinOf('SCL') !== 19) return ['LCD: SDA を A4、SCL を A5 につないでください'];
+    if (!r.rt.lcds.has(+p.props.addr)) return [`LCD: プログラムのアドレスと LCD のアドレス (0x${(+p.props.addr).toString(16).toUpperCase()}) が違います`];
+    return [];
+  },
+  svg(p, r) {
+    const on = r.powered('VCC', 'GND');
+    const st = this.screen(p, r);
+    const light = on && (!st || st.light);
+    const bg = !on ? '#2f3b2a' : light ? '#9fd35a' : '#55702f';
+    let s = `<path d="M0 0 V-10 M20 0 V-10 M40 0 V-10 M60 0 V-10" class="leg"/>
+<rect x="-22" y="-122" width="324" height="114" rx="4" fill="#1d5e2a" stroke="#0f3a18"/>
+<rect x="-14" y="-18" width="84" height="10" fill="#1b1b1b"/>
+<text x="0" y="-12.5" class="mcu-pl">G</text><text x="20" y="-12.5" class="mcu-pl">V</text><text x="40" y="-12.5" class="mcu-pl">SDA</text><text x="60" y="-12.5" class="mcu-pl">SCL</text>
+<rect x="-2" y="-112" width="284" height="84" rx="3" fill="#111"/>
+<rect x="6" y="-104" width="268" height="68" rx="2" fill="${bg}"/>`;
+    if (light) s += `<rect x="6" y="-104" width="268" height="68" rx="2" fill="#d8ff9a" opacity=".25" filter="url(#glow)"/>`;
+    const lines = st && st.on ? st.lines : null;
+    for (let row = 0; row < 2; row++) {
+      for (let col = 0; col < 16; col++) {
+        const x = 12 + col * 16, y = -98 + row * 32;
+        s += `<rect x="${x}" y="${y}" width="14" height="26" fill="rgba(0,0,0,${on ? 0.07 : 0.15})"/>`;
+        const ch = lines && lines[row] ? lines[row][col] : ' ';
+        if (ch && ch !== ' ') s += `<text x="${x + 7}" y="${y + 20}" class="lcd-t">${esc(ch)}</text>`;
+      }
+    }
+    return s;
+  },
+});
+
+def('neopixel', {
+  label: 'ネオピクセル', cat: '出力', desc: 'フルカラーLEDテープ。Adafruit_NeoPixel で1個ずつ色を指定できます。DIN をデジタルピンへ。',
+  pins: [{ n: 'GND', x: 0, y: 0, l: 'GND' }, { n: 'VCC', x: 20, y: 0, l: '5V' }, { n: 'DIN', x: 40, y: 0, l: 'DIN (データ入力)' }],
+  bbox: { x: -14, y: -50, w: 268, h: 54 },
+  defaults: { count: 8 },
+  props: [{ k: 'count', label: 'LED の数', type: 'select', options: [[4, '4'], [8, '8'], [12, '12'], [16, '16']] }],
+  stamp(p, c) { c.R(c.n('VCC'), c.n('GND'), 1000); },
+  svg(p, r) {
+    const n = +p.props.count || 8;
+    const on = r.powered('VCC', 'GND');
+    const data = on && r.rt ? r.rt.neo.get(r.mcuPinOf('DIN')) : null;
+    let s = `<path d="M0 0 V-14 M20 0 V-14 M40 0 V-14" class="leg"/>
+<rect x="-12" y="-46" width="${n * 30 + 4}" height="34" rx="4" fill="#1b1b1b" stroke="#000"/>`;
+    for (let i = 0; i < n; i++) {
+      const x = -2 + i * 30;
+      const c = data && data[i] ? data[i] : [0, 0, 0];
+      const mx = Math.max(...c), m = mx / 255;
+      const col = `rgb(${c.map((v) => Math.round((v / Math.max(1, mx)) * 255)).join(',')})`;
+      if (m > 0.01) s += `<circle cx="${x + 12}" cy="-29" r="${10 + 8 * m}" fill="${col}" opacity="${0.35 + 0.5 * Math.min(1, m * 2)}" filter="url(#glow)"/>`;
+      s += `<rect x="${x + 3}" y="-38" width="18" height="18" rx="2" fill="#f2f2f2"/><circle cx="${x + 12}" cy="-29" r="6.5" fill="${m > 0.01 ? col : '#d9d9d9'}" stroke="#bbb"/>`;
+    }
+    return s;
+  },
+});
+
+def('ultrasonic', {
+  label: '超音波距離センサー', cat: '入力', desc: 'HC-SR04 互換。TRIG に10µsのパルスを出し pulseIn(ECHO, HIGH) の時間から距離を計算。距離はドラッグで変更。',
+  pins: [{ n: 'VCC', x: 0, y: 0, l: 'VCC (5V)' }, { n: 'TRIG', x: 20, y: 0, l: 'TRIG (トリガー出力へ)' }, { n: 'ECHO', x: 40, y: 0, l: 'ECHO (pulseIn で読む)' }, { n: 'GND', x: 60, y: 0, l: 'GND' }],
+  bbox: { x: -34, y: -84, w: 128, h: 88 },
+  defaults: { dist: 0.3 },
+  props: [{ k: 'dist', label: '物までの距離', type: 'range', min: 0, max: 1, step: 0.01, fmt: (v) => ultrasonicCm({ props: { dist: v } }) + ' cm' }],
+  stamp(p, c) { c.R(c.n('VCC'), c.n('GND'), 330); c.R(c.n('ECHO'), c.n('GND'), 100000); },
+  svg(p) {
+    const cm = ultrasonicCm(p);
+    const eye = (x) => `<circle cx="${x}" cy="-36" r="18" fill="#c9cdd3" stroke="#8a9099"/><circle cx="${x}" cy="-36" r="12" fill="#3a3f46"/><circle cx="${x}" cy="-36" r="9" fill="none" stroke="#6b7380" stroke-dasharray="2 2"/>`;
+    return `<path d="M0 0 V-8 M20 0 V-8 M40 0 V-8 M60 0 V-8" class="leg"/>
+<g data-act="drag:dist" class="act"><rect x="-32" y="-62" width="124" height="54" rx="3" fill="#1f6fb8" stroke="#124a7d"/>
+${eye(-4)}${eye(64)}<rect x="20" y="-48" width="20" height="10" rx="2" fill="#c0c0c0"/></g>
+<text x="0" y="-12" class="mcu-pl">Vcc</text><text x="20" y="-12" class="mcu-pl">Trig</text><text x="40" y="-12" class="mcu-pl">Echo</text><text x="60" y="-12" class="mcu-pl">Gnd</text>
+<text x="30" y="-68" class="part-t">↕ ${cm} cm</text>`;
+  },
+});
+
+def('tempsensor', {
+  label: '温度センサー', cat: '入力', desc: 'TMP36 互換。出力電圧 = 0.5V + 0.01V × 温度(℃)。温度はドラッグで変更。',
+  pins: [{ n: '+', x: 0, y: 0, l: '+Vs (5V)' }, { n: 'OUT', x: 20, y: 0, l: 'Vout (アナログ入力へ)' }, { n: '-', x: 40, y: 0, l: 'GND' }],
+  bbox: { x: -8, y: -56, w: 56, h: 60 },
+  defaults: { t: 0.45 },
+  props: [{ k: 't', label: '温度', type: 'range', min: 0, max: 1, step: 0.01, fmt: (v) => tempC({ props: { t: v } }) + ' ℃' }],
+  stamp(p, c) {
+    const vp = c.n('+'), g = c.n('-');
+    c.R(vp, g, 50000);
+    // 簡易モデル: 温度に応じた電圧を OUT-GND 間に出す
+    c.src(c.n('OUT'), g, 0.5 + 0.01 * tempC(p), 200, null);
+    c.R(c.n('OUT'), vp, 1e7);
+  },
+  warn(p, r) { return r.V('+') - r.V('-') < -0.5 ? ['温度センサーの + と − が逆です'] : []; },
+  svg(p) {
+    const t = tempC(p);
+    const col = t > 35 ? '#ff7043' : t < 5 ? '#4fc3f7' : '#ffd54f';
+    return `<path d="M0 0 V-14 L6 -20 M20 0 V-20 M40 0 V-14 L34 -20" class="leg"/>
+<g data-act="drag:t" class="act"><path d="M4 -20 V-36 A16 16 0 0 1 36 -36 V-20 Z" fill="#1f1f1f" stroke="#000"/>
+<text x="20" y="-28" class="mcu-pl">TMP</text></g>
+<text x="20" y="-58" class="part-t" fill="${col}">🌡 ${t}℃</text>`;
+  },
+});
+
+export const PALETTE = ['mcu', 'breadboard', 'resistor', 'led', 'rgbled', 'button', 'switch', 'pot', 'ldr', 'battery', 'buzzer', 'motor', 'servo', 'seg7', 'lcd', 'neopixel', 'ultrasonic', 'tempsensor', 'voltmeter', 'ammeter'];

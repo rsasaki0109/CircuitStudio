@@ -4,11 +4,12 @@
 export const TYPE_WORDS = new Set([
   'void', 'int', 'long', 'short', 'float', 'double', 'bool', 'boolean', 'byte', 'char', 'unsigned', 'signed',
   'const', 'static', 'volatile', 'String', 'uint8_t', 'int8_t', 'uint16_t', 'int16_t', 'uint32_t', 'int32_t',
-  'uint64_t', 'int64_t', 'size_t', 'word', 'auto', 'Servo', 'constexpr', 'inline', 'PROGMEM', 'register', 'extern',
+  'uint64_t', 'int64_t', 'size_t', 'word', 'auto', 'Servo', 'LiquidCrystal_I2C', 'Adafruit_NeoPixel', 'constexpr', 'inline', 'PROGMEM', 'register', 'extern',
 ]);
+export const CLASSES = new Set(['Servo', 'LiquidCrystal_I2C', 'Adafruit_NeoPixel']);
 const FLOAT_T = new Set(['float', 'double']);
-const NON_INT = new Set(['float', 'double', 'String', 'Servo', 'void', 'char', 'bool', 'boolean', 'auto']);
-const ASYNC_BUILTINS = new Set(['delay', 'delayMicroseconds']);
+const NON_INT = new Set(['float', 'double', 'String', 'Servo', 'LiquidCrystal_I2C', 'Adafruit_NeoPixel', 'void', 'char', 'bool', 'boolean', 'auto']);
+const ASYNC_BUILTINS = new Set(['delay', 'delayMicroseconds', 'pulseIn']);
 const INT_FUNCS = new Set(['millis', 'micros', 'analogRead', 'digitalRead', 'map', 'random']);
 const KEYWORDS = new Set(['if', 'for', 'while', 'do', 'switch', 'return', 'else', 'case', 'break', 'continue']);
 const MULTI = ['>>=', '<<=', '==', '!=', '<=', '>=', '&&', '||', '++', '--', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<', '>>', '->', '::'];
@@ -130,13 +131,15 @@ export function transpile(src) {
     if (!types.length) return null;
     const t = T(j);
     if (!t || t.t !== 'id' || TYPE_WORDS.has(t.v)) return null;
-    const isFn = depth === 0 && isP(j + 1, '(');
+    // クラス型の `Cls name(args);` はコンストラクタ呼び出し
+    const isFn = depth === 0 && isP(j + 1, '(') && !types.some((x) => CLASSES.has(x));
     return { k, types, nameK: j, isFn };
   };
   const kindOf = (types) => {
     if (types.some((t) => FLOAT_T.has(t))) return 'float';
     if (types.includes('String')) return 'string';
-    if (types.includes('Servo')) return 'servo';
+    const cls = types.find((x) => CLASSES.has(x));
+    if (cls) return 'obj:' + cls;
     if (types.includes('bool') || types.includes('boolean')) return 'bool';
     if (types.includes('char') && !types.includes('unsigned')) return 'char';
     if (types.includes('void')) return 'void';
@@ -226,6 +229,7 @@ export function transpile(src) {
   let depth = 0;
   let curFnStart = -1;
   const skipEq = new Set();
+  const skipNew = new Set();
   const hoists = [];
   for (let k = 0; k < sig.length; k++) {
     const t = T(k), v = t.v;
@@ -272,6 +276,7 @@ export function transpile(src) {
     }
     if (t.t === 'id') {
       if (TYPE_WORDS.has(v)) {
+        if (skipNew.has(k)) continue;
         if (isStmtStart(k)) {
           const d = parseDecl(k, depth);
           if (d) { k = handleDecl(d); continue; }
@@ -279,6 +284,7 @@ export function transpile(src) {
         if (isP(k + 1, '(')) {
           const kind = kindOf([v]);
           if (v === 'String') continue;
+          if (CLASSES.has(v)) { set(k, 'new ' + v); continue; }
           set(k, kind === 'float' ? '__float' : kind === 'char' ? '__char' : kind === 'bool' ? 'Boolean' : '__int');
           continue;
         }
@@ -355,14 +361,19 @@ export function transpile(src) {
           e = findExprEnd(c + 1);
         } else {
           e = findExprEnd(j2 + 1);
+          if (kind.startsWith('obj:') && T(j2 + 1).t === 'id' && CLASSES.has(V(j2 + 1))) { set(j2 + 1, 'new ' + V(j2 + 1)); skipNew.add(j2 + 1); }
           if (kind === 'int' && !dims.length && e > j2 + 1) { pre(j2 + 1, '__int('); app(e - 1, ')'); }
         }
+      } else if (isP(j2, '(') && kind.startsWith('obj:')) {
+        app(name, ' = new ' + kind.slice(4));
+        e = matchClose(j2) + 1;
       } else {
         e = j2;
         const last = dims.length ? j2 - 1 : name;
         let init;
         if (dims.length) init = `__arr(${dims.map((x) => x || 0).join(', ')})`;
-        else init = { string: '""', servo: 'new Servo()', bool: 'false', char: "'\\0'" }[kind] || '0';
+        else if (kind.startsWith('obj:')) init = `new ${kind.slice(4)}()`;
+        else init = { string: '""', bool: 'false', char: "'\\0'" }[kind] || '0';
         app(last, ' = ' + init);
       }
       if (isP(e, ',')) {

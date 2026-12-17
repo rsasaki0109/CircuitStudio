@@ -89,6 +89,8 @@ export class Runtime {
   resetState() {
     this.pins = Array.from({ length: 20 }, () => ({ mode: INPUT, val: 0, pwm: null, tone: 0 }));
     this.servos = new Map();
+    this.lcds = new Map(); // I2Cアドレス → 画面
+    this.neo = new Map(); // ピン番号 → 表示中の色配列
     this.vt = 0;
     this.frameEnd = 0;
     this.timers = [];
@@ -158,6 +160,8 @@ export class Runtime {
     this.waiters = [];
     for (const p of this.pins) { p.mode = INPUT; p.pwm = null; p.tone = 0; p.val = 0; }
     this.servos.clear();
+    this.lcds.clear();
+    this.neo.clear();
     this.dirty();
   }
 
@@ -261,6 +265,66 @@ export class Runtime {
       writeMicroseconds(us) { this.write(Math.max(544, Math.min(2400, us))); }
       read() { return Math.round(this.angle); }
     }
+    class LiquidCrystal_I2C {
+      constructor(addr = 0x27, cols = 16, rows = 2) {
+        this.s = { addr: Number(addr), cols: Number(cols), rows: Number(rows), lines: [], light: false, on: true, cx: 0, cy: 0, ready: false };
+        this.clear();
+      }
+      init() { this.s.ready = true; rt.lcds.set(this.s.addr, this.s); this.clear(); }
+      begin() { this.init(); }
+      clear() { this.s.lines = Array.from({ length: this.s.rows }, () => ' '.repeat(this.s.cols)); this.s.cx = 0; this.s.cy = 0; }
+      home() { this.s.cx = 0; this.s.cy = 0; }
+      setCursor(c, r) { this.s.cx = Math.max(0, Number(c) | 0); this.s.cy = Math.max(0, Math.min(this.s.rows - 1, Number(r) | 0)); }
+      print(x, f) {
+        const str = fmtValue(x, f);
+        for (const ch of str) {
+          const { cx, cy, cols } = this.s;
+          if (cx < cols) { const l = this.s.lines[cy]; this.s.lines[cy] = l.slice(0, cx) + ch + l.slice(cx + 1); }
+          this.s.cx++;
+        }
+        return str.length;
+      }
+      write(c) { return this.print(typeof c === 'number' ? String.fromCharCode(c) : c); }
+      backlight() { this.s.light = true; }
+      noBacklight() { this.s.light = false; }
+      setBacklight(v) { this.s.light = !!v; }
+      display() { this.s.on = true; }
+      noDisplay() { this.s.on = false; }
+      cursor() {} noCursor() {} blink() {} noBlink() {} createChar() {}
+      scrollDisplayLeft() { this.s.lines = this.s.lines.map((l) => l.slice(1) + ' '); }
+      scrollDisplayRight() { this.s.lines = this.s.lines.map((l) => ' ' + l.slice(0, -1)); }
+    }
+    class Adafruit_NeoPixel {
+      constructor(n = 0, pin = 6) { this.n = Number(n) | 0; this.pin = Number(pin) | 0; this.px = new Array(this.n).fill(0); this.br = 255; }
+      begin() { rt.pin(this.pin, 'Adafruit_NeoPixel'); const ps = rt.pins[this.pin]; ps.mode = OUTPUT; ps.val = 0; rt.dirty(); }
+      show() {
+        const k = this.br / 255;
+        rt.neo.set(this.pin, this.px.map((c) => [((c >> 16) & 255) * k, ((c >> 8) & 255) * k, (c & 255) * k]));
+      }
+      setPixelColor(i, r, g, b) {
+        if (i < 0 || i >= this.n) return;
+        this.px[i] = g === undefined ? (Number(r) >>> 0) & 0xffffff : this.Color(r, g, b);
+      }
+      getPixelColor(i) { return this.px[i] || 0; }
+      fill(c = 0, first = 0, count = 0) { const end = count ? Math.min(this.n, first + count) : this.n; for (let i = first; i < end; i++) this.px[i] = c & 0xffffff; }
+      clear() { this.px.fill(0); }
+      setBrightness(b) { this.br = Math.max(0, Math.min(255, Number(b) | 0)); }
+      getBrightness() { return this.br; }
+      numPixels() { return this.n; }
+      updateLength(n) { this.n = n; this.px = new Array(n).fill(0); }
+      setPin(p) { this.pin = p; }
+      Color(r, g, b) { const c = (v) => Math.max(0, Math.min(255, Number(v) | 0)); return (c(r) << 16) | (c(g) << 8) | c(b); }
+      ColorHSV(h = 0, s = 255, v = 255) {
+        h = (((Number(h) % 65536) + 65536) % 65536) / 65536 * 6;
+        const S = s / 255, Vv = v / 255, i = Math.floor(h), f = h - i;
+        const p = Vv * (1 - S), q = Vv * (1 - S * f), t = Vv * (1 - S * (1 - f));
+        const [r, g, b] = [[Vv, t, p], [q, Vv, p], [p, Vv, t], [p, q, Vv], [t, p, Vv], [Vv, p, q]][i % 6];
+        return this.Color(r * 255, g * 255, b * 255);
+      }
+      gamma32(c) { return c; }
+    }
+    Adafruit_NeoPixel.Color = Adafruit_NeoPixel.prototype.Color;
+    const Wire = { begin() {}, beginTransmission() {}, endTransmission() { return 0; }, write() { return 1; }, requestFrom() { return 0; }, available() { return 0; }, read() { return -1; }, setClock() {} };
     const arr = (...dims) => (dims.length ? Array.from({ length: Math.max(0, Number(dims[0]) || 0) }, () => (dims.length > 1 ? arr(...dims.slice(1)) : 0)) : 0);
     const sizeOf = (x) => (Array.isArray(x) ? x.reduce((s, e) => s + sizeOf(e), 0) : typeof x === 'string' ? x.length + 1 : 1);
     const api = {
@@ -268,7 +332,15 @@ export class Runtime {
       A0: 14, A1: 15, A2: 16, A3: 17, A4: 18, A5: 19,
       DEC: 10, HEX: 16, OCT: 8, BIN: 2,
       PI: Math.PI, HALF_PI: Math.PI / 2, TWO_PI: Math.PI * 2, DEG_TO_RAD: Math.PI / 180, RAD_TO_DEG: 180 / Math.PI,
-      Serial, Servo,
+      Serial, Servo, LiquidCrystal_I2C, Adafruit_NeoPixel, Wire,
+      NEO_GRB: 0x52, NEO_RGB: 0x06, NEO_GRBW: 0xd2, NEO_RGBW: 0x1b, NEO_KHZ800: 0, NEO_KHZ400: 0x100,
+      async pulseIn(p, level = 1, timeout = 1000000) {
+        p = rt.pin(p, 'pulseIn');
+        const us = rt.sim.echoPulse(p);
+        const dur = us > 0 && us <= timeout ? us : 0;
+        await rt.tick(dur || Math.min(Number(timeout) || 0, 1000000), gen);
+        return dur;
+      },
       pinMode(p, m) {
         p = rt.pin(p, 'pinMode');
         const ps = rt.pins[p];

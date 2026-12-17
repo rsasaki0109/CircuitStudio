@@ -599,7 +599,7 @@ function renderProps() {
         const known = f.options.includes(+v);
         h += `<div class="field"><label>${esc(f.label)}</label><div class="ohm"><select data-k="${f.k}" data-ohm="sel">${f.options.map((ov) => `<option value="${ov}"${+v === ov ? ' selected' : ''}>${fmtOhm(ov)}</option>`).join('')}${known ? '' : `<option value="${esc(v)}" selected>${fmtOhm(+v)}</option>`}</select><input type="number" min="0.1" step="any" data-k="${f.k}" value="${esc(v)}" title="Ω で直接入力"></div></div>`;
       } else if (f.type === 'range') {
-        h += `<div class="field"><label>${esc(f.label)}: <span data-show="${f.k}">${Math.round(v * 100)}%</span></label><input type="range" min="${f.min}" max="${f.max}" step="${f.step}" value="${v}" data-k="${f.k}"></div>`;
+        h += `<div class="field"><label>${esc(f.label)}: <span data-show="${f.k}">${fmtRange(f, v)}</span></label><input type="range" min="${f.min}" max="${f.max}" step="${f.step}" value="${v}" data-k="${f.k}"></div>`;
       } else if (f.type === 'check') {
         h += `<div class="field"><label class="chk"><input type="checkbox" data-k="${f.k}"${v ? ' checked' : ''}> ${esc(f.label)}</label></div>`;
       } else if (f.type === 'button' && f.k === '_replace') {
@@ -624,6 +624,7 @@ function renderProps() {
 <li>▶ 実行中もボタンやつまみを操作できます</li></ul></div>`;
   }
 }
+const fmtRange = (f, v) => (f && f.fmt ? f.fmt(+v) : Math.round(v * 100) + '%');
 function pinStateHtml() {
   if (!runtime.running) return '<span class="tips">実行すると各ピンの状態が表示されます</span>';
   let h = '<table class="pin-table">';
@@ -649,7 +650,7 @@ function syncPropsInputs() {
   for (const inp of document.querySelectorAll('#props input[type=range]')) {
     inp.value = p.props[inp.dataset.k];
     const sh = document.querySelector(`#props [data-show="${inp.dataset.k}"]`);
-    if (sh) sh.textContent = Math.round(p.props[inp.dataset.k] * 100) + '%';
+    if (sh) sh.textContent = fmtRange(getDef(p.type).props.find((x) => x.k === inp.dataset.k), p.props[inp.dataset.k]);
   }
   for (const inp of document.querySelectorAll('#props input[type=checkbox]')) inp.checked = !!p.props[inp.dataset.k];
 }
@@ -667,7 +668,7 @@ function applyProp(target) {
   p.props[f.k] = v;
   sim.dirty = true;
   renderPartBody(p);
-  if (f.type === 'range') { const sh = document.querySelector(`#props [data-show="${f.k}"]`); if (sh) sh.textContent = Math.round(v * 100) + '%'; }
+  if (f.type === 'range') { const sh = document.querySelector(`#props [data-show="${f.k}"]`); if (sh) sh.textContent = fmtRange(f, v); }
   if (f.type === 'ohm') {
     for (const x of document.querySelectorAll(`#props [data-k="${f.k}"]`)) if (x !== target) x.value = v;
   }

@@ -184,3 +184,4 @@ code { font-family: var(--mono); font-size: 12px; background: #243041; padding: 
   .help-cols { grid-template-columns: 1fr; }
 }
 .code-wrap pre code { background: none; padding: 0; font: inherit; border-radius: 0; }
+.lcd-t { font: bold 21px var(--mono); fill: #10220a; text-anchor: middle; }

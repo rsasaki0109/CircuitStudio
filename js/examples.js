@@ -496,6 +496,163 @@ void loop() {
 `);
 });
 
+// LCD をマイコンの右下に直結
+const LCD_AT = [560, 360];
+const lcdWires = () => [
+  W(mcu('GND2'), 'lcd|GND', 'black', { y: 420 }),
+  W(mcu('5V'), 'lcd|VCC', 'red', { y: 440 }),
+  W(mcu('A4'), 'lcd|SDA', '#1e88e5', { y: 390 }),
+  W(mcu('A5'), 'lcd|SCL', '#fdd835', { y: 380 }),
+];
+
+ex('lcd', '13. LCD に文字を表示', 'I2C 接続の 16×2 液晶。SDA→A4、SCL→A5 の4本だけで文字が出せます。', () =>
+  build('LCD', [MCU(), P('lcd', 'lcd', LCD_AT)], lcdWires(), `
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+
+// アドレス 0x27、16文字×2行の LCD
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+void setup() {
+  lcd.init();
+  lcd.backlight();
+  lcd.setCursor(0, 0);   // 0文字目、0行目
+  lcd.print("Hello, World!");
+}
+
+void loop() {
+  lcd.setCursor(0, 1);   // 2行目
+  lcd.print("Time: ");
+  lcd.print(millis() / 1000);
+  lcd.print(" s   ");
+  delay(200);
+}
+`));
+
+ex('neopixel', '14. ネオピクセルで虹色', 'Adafruit_NeoPixel ライブラリで 8 個のフルカラー LED を1本の信号線で制御します。', () =>
+  build('ネオピクセル', [MCU(), P('np', 'neopixel', [240, 360], { count: 8 }, 2)], [
+    W(mcu('GND2'), 'np|GND', 'black'),
+    W(mcu('5V'), 'np|VCC', 'red'),
+    W(mcu('D6'), 'np|DIN', '#43a047', { pts: [[340, 40], [-60, 40], [-60, 340], [200, 340]] }),
+  ], `
+#include <Adafruit_NeoPixel.h>
+
+#define PIN 6        // データ線をつなぐピン
+#define NUMPIXELS 8  // LED の数
+
+Adafruit_NeoPixel strip(NUMPIXELS, PIN, NEO_GRB + NEO_KHZ800);
+
+void setup() {
+  strip.begin();
+  strip.setBrightness(80);
+}
+
+void loop() {
+  // 流れる虹
+  for (long hue = 0; hue < 65536; hue += 1024) {
+    for (int i = 0; i < NUMPIXELS; i++) {
+      long h = hue + i * 65536L / NUMPIXELS;
+      strip.setPixelColor(i, strip.ColorHSV(h));
+    }
+    strip.show();
+    delay(20);
+  }
+}
+`));
+
+ex('ultrasonic', '15. 超音波センサーでパーキング警報', '距離が近いほどブザーの間隔が短くなります。センサーをドラッグして距離を変えよう。', () =>
+  build('パーキングセンサー', [MCU(), BB(), P('us', 'ultrasonic', 'f20', { dist: 0.25 }), P('bz', 'buzzer', 'e10')], [
+    ...bottomPower(),
+    W(bb('j20'), bb('B+20'), 'red'),
+    W(bb('j23'), bb('B-23'), 'black'),
+    W(mcu('A1'), bb('j21'), '#fb8c00', { y: 440 }),
+    W(mcu('A0'), bb('j22'), '#8e24aa', { y: 450 }),
+    W(mcu('D8'), bb('a10'), 'orange', { y: 40 }),
+    W(bb('a12'), bb('T-12'), 'black'),
+    GND_TOP(),
+  ], `
+// 超音波センサー (HC-SR04) で距離を測り、近いほど速くブザーを鳴らします
+// センサーの青い基板をドラッグすると距離が変わります（🔊 をオンに）
+
+const int TRIG = A1;
+const int ECHO = A0;
+const int BUZZER = 8;
+
+long readDistanceCm() {
+  digitalWrite(TRIG, LOW);
+  delayMicroseconds(2);
+  digitalWrite(TRIG, HIGH);    // 10µs のパルスを送る
+  delayMicroseconds(10);
+  digitalWrite(TRIG, LOW);
+  long duration = pulseIn(ECHO, HIGH);  // 反射が返るまでの時間 (µs)
+  return duration / 58;                  // 音速から cm に換算
+}
+
+void setup() {
+  pinMode(TRIG, OUTPUT);
+  pinMode(ECHO, INPUT);
+  Serial.begin(9600);
+}
+
+void loop() {
+  long cm = readDistanceCm();
+  Serial.print("距離: ");
+  Serial.print(cm);
+  Serial.println(" cm");
+
+  if (cm < 10) {
+    tone(BUZZER, 1500);          // 近すぎ！鳴りっぱなし
+    delay(100);
+  } else if (cm < 60) {
+    tone(BUZZER, 1500, 60);
+    delay(cm * 8);               // 近いほど間隔が短い
+  } else {
+    noTone(BUZZER);
+    delay(200);
+  }
+}
+`));
+
+ex('thermo', '16. 温度計（センサー + LCD）', '温度センサーのアナログ値を ℃ に換算して LCD に表示します。', () =>
+  build('温度計', [MCU(), P('lcd', 'lcd', LCD_AT), P('tmp', 'tempsensor', [920, 520])], [
+    ...lcdWires(),
+    W(mcu('5V'), 'tmp|+', 'red', { y: 560 }),
+    W(mcu('A0'), 'tmp|OUT', '#43a047', { y: 570 }),
+    W(mcu('GND3'), 'tmp|-', 'black', { y: 580 }),
+  ], `
+#include <LiquidCrystal_I2C.h>
+
+// 温度センサー (TMP36) の値を LCD に表示します
+// センサーをドラッグすると温度が変わります
+
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+const int SENSOR = A0;
+
+void setup() {
+  lcd.init();
+  lcd.backlight();
+  Serial.begin(9600);
+}
+
+void loop() {
+  int raw = analogRead(SENSOR);
+  float voltage = raw * 5.0 / 1023.0;
+  float celsius = (voltage - 0.5) * 100.0;   // TMP36: 0.5V で 0℃、10mV/℃
+
+  lcd.setCursor(0, 0);
+  lcd.print("Temp: ");
+  lcd.print(celsius, 1);
+  lcd.print(" C   ");
+  lcd.setCursor(0, 1);
+  if (celsius >= 30) lcd.print("HOT!            ");
+  else if (celsius <= 10) lcd.print("COLD!           ");
+  else lcd.print("Comfortable     ");
+
+  Serial.println(celsius);
+  delay(500);
+}
+`));
+
 export function getExample(id) {
   const e = EXAMPLES.find((x) => x.id === id);
   return e ? e.make() : null;

@@ -17,12 +17,12 @@
 - **マイコン**: Arduino 風の C/C++ スケッチをそのまま実行
   - `pinMode` `digitalWrite` `digitalRead` `analogRead` `analogWrite`(PWM) `delay` `millis` `micros` `tone` `noTone`
   - `Serial.begin/print/println/available/read/readStringUntil/parseInt`
-  - `Servo` ライブラリ、`map` `constrain` `random` `bitRead` など
+  - `Servo` / `LiquidCrystal_I2C` / `Adafruit_NeoPixel` ライブラリ、`pulseIn`、`map` `constrain` `random` `bitRead` など
   - 関数・配列（多次元）・`static` 変数・`#define`・整数の割り算 などに対応
-- **部品**: マイコンボード、ブレッドボード、抵抗、LED（6色）、RGB LED、タクトスイッチ、スライドスイッチ、ボリューム、光センサー(CdS)、電池、ブザー、DCモーター、サーボ、7セグLED、電圧計、電流計
+- **部品**: マイコンボード、ブレッドボード、抵抗、LED（6色）、RGB LED、タクトスイッチ、スライドスイッチ、ボリューム、光センサー(CdS)、電池、ブザー、DCモーター、サーボ、7セグLED、LCD 16×2 (I2C)、ネオピクセル、超音波距離センサー、温度センサー、電圧計、電流計
 - **シリアルモニタ**: 出力の表示と、マイコンへの文字列送信
 - **保存と共有**: ブラウザへの自動保存、JSON ファイルの保存/読み込み、回路とコードを丸ごと含んだ **共有 URL**
-- **サンプル 12 種**: Lチカ、ボタン、ボリューム、信号機、7セグ、サーボ、メロディ、自動ライト、電池回路、RGB、シリアル通信…
+- **サンプル 16 種**: Lチカ、ボタン、ボリューム、信号機、7セグ、サーボ、メロディ、自動ライト、電池回路、RGB、シリアル通信、LCD、ネオピクセル、超音波パーキング警報、温度計
 
 ## 使い方
 
@@ -38,7 +38,7 @@
 | 表示 | ホイールでズーム、空白をドラッグでスクロール、⤢ で全体表示 |
 | 元に戻す | `Ctrl` + `Z` / `Ctrl` + `Y` |
 
-URL に `#example=traffic` のように付けると、サンプルを直接開けます（`blink` `led` `button` `pot` `traffic` `seg7` `servo` `buzzer` `ldr` `battery` `rgb` `serial`）。
+URL に `#example=traffic` のように付けると、サンプルを直接開けます（`blink` `led` `button` `pot` `traffic` `seg7` `servo` `buzzer` `ldr` `battery` `rgb` `serial` `lcd` `neopixel` `ultrasonic` `thermo`）。
 
 ## GitHub Pages で公開する
 
@@ -80,4 +80,4 @@ npm test
 
 - 回路は直流（DC）の定常状態として解いています。コンデンサの充放電やトランジスタなどの過渡応答は未対応です
 - スケッチは本物の AVR マイコンではなく JavaScript に変換して実行します。`int` は 16 ビットではなく 32 ビットで、ポインタ・構造体・クラス定義・関数マクロ・割り込みは未対応です
-- `#include` は無視されます（`Servo` は組み込みで利用可能）
+- `#include` は無視されます（`Servo` `Wire` `LiquidCrystal_I2C` `Adafruit_NeoPixel` は組み込みで利用可能）
