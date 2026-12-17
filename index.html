@@ -79,8 +79,9 @@
   <section class="right" id="right">
     <div class="pane-head"><span>📝 スケッチ（Arduino 言語）</span><span id="code-status" class="code-status"></span></div>
     <div id="editor"></div>
-    <div class="pane-head"><span>🖥 シリアルモニタ</span><span><label class="chk"><input type="checkbox" id="autoscroll" checked> 自動スクロール</label><button class="btn small" id="serial-clear">クリア</button></span></div>
+    <div class="pane-head"><span class="tabs"><button class="tab on" data-tab="monitor">🖥 シリアルモニタ</button><button class="tab" data-tab="plotter" title="Serial.println の数値をグラフ表示">📈 プロッタ</button></span><span><label class="chk" id="autoscroll-wrap"><input type="checkbox" id="autoscroll" checked> 自動スクロール</label><button class="btn small" id="serial-clear">クリア</button></span></div>
     <pre id="serial" class="serial"></pre>
+    <div id="plotter-wrap" class="plotter hidden"><canvas id="plotter"></canvas></div>
     <form id="serial-form" class="serial-form">
       <input id="serial-input" placeholder="送信するテキスト（Enterで送信）" autocomplete="off">
       <button class="btn small">送信</button>

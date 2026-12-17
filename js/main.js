@@ -3,6 +3,7 @@ import { Sim, pinList, pinAbs, keyPos, rotPt, splitKey, pinMap } from './sim.js'
 import { Runtime } from './runtime.js';
 import { createEditor } from './editor.js';
 import { EXAMPLES, getExample } from './examples.js';
+import { Plotter } from './plotter.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const $ = (s) => document.querySelector(s);
@@ -695,7 +696,19 @@ $('#props').addEventListener('click', (e) => {
 /* ============================== run / serial ============================== */
 const serialEl = $('#serial');
 let serialBuf = [];
-function serialWrite(text, cls) { serialBuf.push([text, cls]); }
+const plotter = new Plotter($('#plotter'));
+let plotTab = false;
+function serialWrite(text, cls) { serialBuf.push([text, cls]); if (!cls) plotter.feed(text); }
+for (const b of document.querySelectorAll('.tab[data-tab]')) {
+  b.addEventListener('click', () => {
+    plotTab = b.dataset.tab === 'plotter';
+    for (const t of document.querySelectorAll('.tab[data-tab]')) t.classList.toggle('on', t === b);
+    serialEl.classList.toggle('hidden', plotTab);
+    $('#plotter-wrap').classList.toggle('hidden', !plotTab);
+    $('#autoscroll-wrap').classList.toggle('hidden', plotTab);
+    plotter.dirty = true;
+  });
+}
 function flushSerial() {
   if (!serialBuf.length) return;
   const atBottom = serialEl.scrollTop + serialEl.clientHeight >= serialEl.scrollHeight - 30;
@@ -719,7 +732,7 @@ function flushSerial() {
   }
   if ($('#autoscroll').checked || atBottom) serialEl.scrollTop = serialEl.scrollHeight;
 }
-$('#serial-clear').addEventListener('click', () => { serialEl.textContent = ''; });
+$('#serial-clear').addEventListener('click', () => { serialEl.textContent = ''; plotter.clear(); });
 $('#serial-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const inp = $('#serial-input');
@@ -735,6 +748,7 @@ async function run() {
   sim.burned.clear();
   editor.clearError();
   $('#code-status').textContent = '';
+  plotter.clear();
   serialWrite(`--- 実行開始 ${new Date().toLocaleTimeString()} ---\n`, 'sys');
   if (!sim.mcuPart()) serialWrite('（マイコンボードが配置されていません。回路のみ動作します）\n', 'warn');
   const ok = await runtime.start(editor.value);
@@ -876,7 +890,9 @@ exSel.addEventListener('change', () => {
   const ex = EXAMPLES.find((x) => x.id === id);
   loadProject(getExample(id));
   serialEl.textContent = '';
+  plotter.clear();
   serialWrite(`📚 ${ex.title}: ${ex.desc}\n`, 'sys');
+  document.querySelector(`.tab[data-tab="${ex.plotter ? 'plotter' : 'monitor'}"]`).click();
   toast('▶ 実行 を押すと動きます');
 });
 $('#btn-undo').addEventListener('click', undo);
@@ -933,6 +949,7 @@ async function frame(ts) {
     updateDynamic();
     updateAudio();
     flushSerial();
+    if (plotTab) plotter.draw();
     frameNo++;
     if (hoverKey && frameNo % 6 === 0) updateTip();
     const p = selectedPart();
@@ -964,7 +981,11 @@ async function boot() {
     catch { toast('共有リンクを読み込めませんでした'); }
   }
   const exm = /#example=(\w+)/.exec(location.hash);
-  if (!p && exm) { p = getExample(exm[1]); history.replaceState(null, '', location.pathname + location.search); }
+  if (!p && exm) {
+    p = getExample(exm[1]);
+    history.replaceState(null, '', location.pathname + location.search);
+    if (p && EXAMPLES.find((x) => x.id === exm[1]).plotter) $('.tab[data-tab="plotter"]').click();
+  }
   if (!p) { try { const s = localStorage.getItem(STORE_KEY); if (s) p = JSON.parse(s); } catch { /* ignore */ } }
   if (!p || !Array.isArray(p.parts)) p = getExample('led');
   loadProject(p);

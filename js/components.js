@@ -614,4 +614,99 @@ def('tempsensor', {
   },
 });
 
-export const PALETTE = ['mcu', 'breadboard', 'resistor', 'led', 'rgbled', 'button', 'switch', 'pot', 'ldr', 'battery', 'buzzer', 'motor', 'servo', 'seg7', 'lcd', 'neopixel', 'ultrasonic', 'tempsensor', 'voltmeter', 'ammeter'];
+/* ------------------------------------------------------------------ */
+/* 半導体・スイッチング                                                 */
+/* ------------------------------------------------------------------ */
+def('diode', {
+  label: 'ダイオード', cat: '基本', desc: '電流を一方向（アノード→カソード）にだけ流します。帯のある側がカソード。モーターやリレーの逆起電力対策にも。',
+  pins: [{ n: 'A', x: 0, y: 0, l: 'アノード (+)' }, { n: 'K', x: 40, y: 0, l: 'カソード (−, 帯の側)' }],
+  bbox: { x: -4, y: -12, w: 48, h: 30 },
+  stamp(p, c) { c.D(c.n('A'), c.n('K'), 0.7, 0.5, 'd'); },
+  svg(p, r) {
+    const on = r.I('d') > 1e-4;
+    return `<line x1="0" y1="0" x2="40" y2="0" class="leg"/>
+<rect x="7" y="-6" width="26" height="12" rx="3" fill="#222" stroke="#000"/><rect x="26" y="-6" width="4" height="12" fill="#ccc"/>
+<text x="20" y="20" class="part-t">${on ? '導通 ' + fmtmA(r.I('d')) : '1N4007'}</text>`;
+  },
+});
+
+def('npn', {
+  label: 'トランジスタ (NPN)', cat: '基本', desc: '小さなベース電流で大きなコレクタ電流を制御します（増幅率 hFE）。ベースには必ず抵抗を。足は左から E・B・C。',
+  pins: [{ n: 'E', x: 0, y: 0, l: 'E エミッタ（GND側）' }, { n: 'B', x: 20, y: 0, l: 'B ベース（抵抗経由で制御信号）' }, { n: 'C', x: 40, y: 0, l: 'C コレクタ（負荷側）' }],
+  bbox: { x: -6, y: -50, w: 52, h: 54 },
+  defaults: { hfe: 150 },
+  props: [{ k: 'hfe', label: '増幅率 hFE', type: 'select', options: [[50, '50'], [100, '100'], [150, '150'], [300, '300']] }],
+  stamp(p, c) { c.Q(c.n('C'), c.n('B'), c.n('E'), +p.props.hfe || 150, 'q'); },
+  warn(p, r) {
+    const w = [];
+    if (r.I('qc') > 0.6) w.push(`トランジスタのコレクタ電流 ${fmtmA(r.I('qc'))} は大きすぎます（上限 600mA）`);
+    if (r.I('qb') > 0.03) w.push(`トランジスタのベース電流 ${fmtmA(r.I('qb'))} は大きすぎます。ベースに抵抗(1kΩ など)を入れましょう`);
+    return w;
+  },
+  svg(p, r) {
+    const ib = r.I('qb');
+    const st = ib < 1e-6 ? 'OFF' : r.I('qs') > 0.5 ? 'ON' : '増幅';
+    const col = st === 'OFF' ? '#8a96a6' : '#3ddc84';
+    return `<path d="M0 0 V-14 M20 0 V-14 M40 0 V-14" class="leg"/>
+<path d="M2 -14 H38 V-34 A18 16 0 0 0 2 -34 Z" fill="#1f1f1f" stroke="#000"/>
+<text x="20" y="-32" class="chip-t" style="font-size:8px">NPN</text>
+<text x="20" y="-20" class="chip-t" style="font-size:8px" fill="${col}">${st}</text>
+<text x="0" y="12" class="pin-t" text-anchor="middle">E</text><text x="20" y="12" class="pin-t" text-anchor="middle">B</text><text x="40" y="12" class="pin-t" text-anchor="middle">C</text>`;
+  },
+});
+
+def('mosfet', {
+  label: 'MOSFET (Nch)', cat: '基本', desc: 'ゲート電圧で ON/OFF する大電流スイッチ（ロジックレベル, しきい値 約2V）。足は左から G・D・S。ゲートには 10kΩ のプルダウンを。',
+  pins: [{ n: 'G', x: 0, y: 0, l: 'G ゲート（制御信号）' }, { n: 'D', x: 20, y: 0, l: 'D ドレイン（負荷側）' }, { n: 'S', x: 40, y: 0, l: 'S ソース（GND側）' }],
+  bbox: { x: -8, y: -76, w: 56, h: 80 },
+  stamp(p, c) {
+    c.M(c.n('D'), c.n('G'), c.n('S'), 2.0, 0.05, 'm');
+    c.D(c.n('S'), c.n('D'), 0.7, 0.5, 'bd'); // ボディダイオード
+  },
+  warn(p, r) {
+    if (r.floating('G') && Math.abs(r.V('D') - r.V('S')) > 0.5) return ['MOSFET のゲートがどこにも接続されていません（プルダウン抵抗を入れましょう）'];
+    return [];
+  },
+  svg(p, r) {
+    const on = r.V('G') - r.V('S') > 2.0;
+    return `<path d="M0 0 V-18 M20 0 V-18 M40 0 V-18" class="leg"/>
+<rect x="-4" y="-70" width="48" height="22" rx="2" fill="#b9bec6" stroke="#7a8089"/><circle cx="20" cy="-60" r="6" fill="#4a4f57"/>
+<rect x="-4" y="-50" width="48" height="32" rx="2" fill="#1f1f1f" stroke="#000"/>
+<text x="20" y="-36" class="chip-t" style="font-size:8px">N-MOS</text>
+<text x="20" y="-23" class="chip-t" style="font-size:8px" fill="${on ? '#3ddc84' : '#8a96a6'}">${on ? 'ON' : 'OFF'}</text>
+<text x="0" y="12" class="pin-t" text-anchor="middle">G</text><text x="20" y="12" class="pin-t" text-anchor="middle">D</text><text x="40" y="12" class="pin-t" text-anchor="middle">S</text>`;
+  },
+});
+
+const RELAY_ON = 3.5, RELAY_OFF = 1.5;
+def('relay', {
+  label: 'リレー (5V)', cat: '出力', desc: 'コイルに電流を流すと接点が切り替わる電磁スイッチ。COM–NC が普段つながり、ON で COM–NO に。コイル(約70mA)はトランジスタで駆動し、ダイオードを並列に。',
+  pins: [
+    { n: '1', x: 0, y: 0, l: 'コイル1' }, { n: '2', x: 20, y: 0, l: 'コイル2' },
+    { n: 'NC', x: 60, y: 0, l: 'NC（普段つながる接点）' }, { n: 'COM', x: 80, y: 0, l: 'COM（共通）' }, { n: 'NO', x: 100, y: 0, l: 'NO（ONでつながる接点）' },
+  ],
+  bbox: { x: -8, y: -60, w: 116, h: 64 },
+  stamp(p, c) {
+    c.R(c.n('1'), c.n('2'), 70);
+    const on = !!c.env.ui(p).on;
+    c.R(c.n('COM'), c.n(on ? 'NO' : 'NC'), 0.05);
+  },
+  tick(p, r) {
+    const v = Math.abs(r.V('1') - r.V('2'));
+    const on = r.ui.on ? v > RELAY_OFF : v > RELAY_ON;
+    if (on !== !!r.ui.on) { r.ui.on = on; r.invalidate(); }
+  },
+  svg(p, r) {
+    const on = !!r.ui.on;
+    return `<path d="M0 0 V-10 M20 0 V-10 M60 0 V-10 M80 0 V-10 M100 0 V-10" class="leg"/>
+<rect x="-4" y="-56" width="108" height="46" rx="3" fill="#1e5fbf" stroke="#123c7a"/>
+<text x="50" y="-42" class="chip-t" style="font-size:9px">RELAY 5V</text>
+<path d="M4 -20 q3 -6 6 0 q3 -6 6 0" stroke="${on ? '#ffd166' : '#9fb7da'}" fill="none" stroke-width="1.5"/>
+<circle cx="60" cy="-24" r="2.5" fill="#fff"/><circle cx="100" cy="-24" r="2.5" fill="#fff"/><circle cx="80" cy="-18" r="2.5" fill="#fff"/>
+<line x1="80" y1="-18" x2="${on ? 98 : 62}" y2="-25" stroke="${on ? '#3ddc84' : '#fff'}" stroke-width="2"/>
+<text x="60" y="-30" class="pin-t" text-anchor="middle" fill="#cfe0ff">NC</text><text x="100" y="-30" class="pin-t" text-anchor="middle" fill="#cfe0ff">NO</text>
+${on ? '<circle cx="96" cy="-48" r="3" fill="#ff3b30"/>' : ''}`;
+  },
+});
+
+export const PALETTE = ['mcu', 'breadboard', 'resistor', 'led', 'rgbled', 'button', 'switch', 'pot', 'ldr', 'battery', 'buzzer', 'motor', 'diode', 'npn', 'mosfet', 'relay', 'servo', 'seg7', 'lcd', 'neopixel', 'ultrasonic', 'tempsensor', 'voltmeter', 'ammeter'];

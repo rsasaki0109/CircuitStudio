@@ -50,7 +50,7 @@ const bottomPower = (c5 = 30, cg = 29) => [
 ];
 
 export const EXAMPLES = [];
-function ex(id, title, desc, make) { EXAMPLES.push({ id, title, desc, make }); }
+function ex(id, title, desc, make, opts = {}) { EXAMPLES.push({ id, title, desc, make, ...opts }); }
 
 ex('blink', '1. Lチカ（ボード上のLED）', 'はじめの一歩。13番ピンにつながったLEDを点滅させます。', () =>
   build('Lチカ', [MCU()], [], `
@@ -650,6 +650,119 @@ void loop() {
 
   Serial.println(celsius);
   delay(500);
+}
+`));
+
+ex('plotter', '17. シリアルプロッタでグラフ', 'ボリュームと光センサーの値をグラフ表示。📈 プロッタ タブを開いてつまみを回そう。', () =>
+  build('シリアルプロッタ', [MCU(), BB(), P('pot1', 'pot', 'h5', { value: 0.3 }), P('ldr1', 'ldr', 'h12', { light: 0.6 }), P('r1', 'resistor', 'i14', { r: 10000 })], [
+    ...bottomPower(),
+    W(bb('j5'), bb('B-5'), 'black'), W(bb('j7'), bb('B+7'), 'red'),
+    W(bb('j6'), mcu('A0'), 'yellow', { pts: [[680, 440], [320, 440]] }),
+    W(bb('j12'), bb('B+12'), 'red'),
+    W(bb('j14'), mcu('A1'), '#43a047', { pts: [[840, 430], [340, 430]] }),
+    W(bb('j18'), bb('B-18'), 'black'),
+  ], `
+// シリアルプロッタ: Serial で出力した数値をグラフで見てみよう
+// 右下の「📈 プロッタ」タブを開いて、ボリュームや光センサーを動かしてください。
+// 書式: "名前:値" をカンマで区切って1行に出力すると、複数の線になります。
+
+void setup() {
+  Serial.begin(9600);
+}
+
+void loop() {
+  int pot = analogRead(A0);     // ボリューム
+  int light = analogRead(A1);   // 光センサー
+  float wave = 512 + 300 * sin(millis() / 400.0);  // 計算で作った波
+
+  Serial.print("pot:");
+  Serial.print(pot);
+  Serial.print(", light:");
+  Serial.print(light);
+  Serial.print(", wave:");
+  Serial.println(wave);
+  delay(50);
+}
+`), { plotter: true });
+
+ex('transistor', '18. トランジスタでモーター', 'マイコンのピンでは流せない大電流を NPN トランジスタで制御。ボリュームで速さが変わります。', () =>
+  build('トランジスタでモーター', [MCU(), BB(),
+    P('rb', 'resistor', 'b7', { r: 1000 }), P('q1', 'npn', 'e10'),
+    P('m1', 'motor', [900, 620]), P('d1', 'diode', 'g14'),
+    P('pot1', 'pot', 'h22', { value: 0.6 }), P('bat', 'battery', [780, 560], { v: 9 })], [
+    GND_TOP(), ...bottomPower(),
+    W(mcu('D9'), bb('a7'), 'orange', { y: 40 }),
+    W(bb('a10'), bb('T-10'), 'black'),
+    W(bb('d12'), bb('f14'), '#8e24aa'),
+    W(bb('j14'), 'm1|1', '#8e24aa', { y: 520 }),
+    W(bb('j16'), 'm1|2', 'red', { y: 510 }),
+    W('bat|+', 'm1|2', 'red', { pts: [[860, 640], [940, 640]] }),
+    W('bat|-', bb('B-11'), 'black'),
+    W(bb('j22'), bb('B-22'), 'black'), W(bb('j24'), bb('B+24'), 'red'),
+    W(bb('j23'), mcu('A0'), 'yellow', { pts: [[1040, 440], [320, 440]] }),
+  ], `
+// トランジスタ (NPN) でモーターを回します
+// マイコンのピンは 40mA まで。モーターは数百mA 必要なので、
+// ピン → 1kΩ → ベース で小さな電流を流し、コレクタ側の大電流を ON/OFF します。
+//
+// 回路: 9V(+) → モーター → コレクタ(C)、エミッタ(E) → GND
+//       モーターと並列のダイオードは、OFF の瞬間の逆起電力からトランジスタを守ります。
+// ヒント: ベースの抵抗を外して直結すると…？  hFE を変えるとどうなる？
+
+const int MOTOR = 9;   // PWM ピン
+const int POT = A0;
+
+void setup() {
+  pinMode(MOTOR, OUTPUT);
+  Serial.begin(9600);
+}
+
+void loop() {
+  int speed = map(analogRead(POT), 0, 1023, 0, 255);
+  analogWrite(MOTOR, speed);   // PWM で速さを調整
+  Serial.print("speed:");
+  Serial.println(speed);
+  delay(100);
+}
+`));
+
+ex('relay', '19. リレーで別電源を切り替え', 'トランジスタでリレーを駆動し、9V 側の LED を切り替えます。カチッ、カチッ。', () =>
+  build('リレー', [MCU(), BB(),
+    P('rb', 'resistor', 'b2', { r: 1000 }), P('q1', 'npn', 'e5'),
+    P('k1', 'relay', 'f9'), P('d1', 'diode', 'h9'),
+    P('r1', 'resistor', 'h18', { r: 470 }), P('led1', 'led', 'g22', { color: 'red' }),
+    P('r2', 'resistor', 'h24', { r: 470 }), P('led2', 'led', 'g28', { color: 'green' }),
+    P('bat', 'battery', [760, 560], { v: 9 })], [
+    GND_TOP(), ...bottomPower(),
+    W(mcu('D7'), bb('a2'), 'orange', { y: 40 }),
+    W(bb('a5'), bb('T-5'), 'black'),
+    W(bb('d7'), bb('g9'), '#8e24aa'),
+    W(bb('j10'), bb('j11'), 'red'), W(bb('j11'), bb('B+11'), 'red'),
+    W(bb('i12'), bb('i18'), '#fb8c00'),
+    W(bb('j14'), bb('j24'), '#43a047', { y: 360 }),
+    W('bat|+', bb('j13'), 'red', { y: 520 }),
+    W(bb('j29'), bb('j23'), 'black', { y: 370 }),
+    W(bb('j23'), 'bat|-', 'black', { y: 540 }),
+  ], `
+// リレーで「別の電源(9V)」の回路を切り替えます
+// マイコン → 1kΩ → トランジスタ → リレーのコイル（約70mA）
+// リレーの接点: COM–NC（普段）→ 赤 LED、COM–NO（ON のとき）→ 緑 LED
+// コイルと並列のダイオードは、OFF の瞬間に出る高電圧を逃がします。
+
+const int RELAY = 7;
+
+void setup() {
+  pinMode(RELAY, OUTPUT);
+  Serial.begin(9600);
+}
+
+void loop() {
+  digitalWrite(RELAY, HIGH);
+  Serial.println("リレー ON  → 緑");
+  delay(1000);
+  digitalWrite(RELAY, LOW);
+  Serial.println("リレー OFF → 赤");
+  delay(1000);
 }
 `));
 

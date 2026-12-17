@@ -84,6 +84,7 @@ export function buildNetlist(project) {
 
 /* ------------------------------ solver ------------------------------ */
 const GMIN = 1e-9;
+const BJT_VBE = 0.65, BJT_GBE = 1 / 20, BJT_VSAT = 0.1, BJT_GSAT = 1 / 0.5;
 function gauss(A, b, n) {
   for (let c = 0; c < n; c++) {
     let piv = c, best = Math.abs(A[c * n + c]);
@@ -130,6 +131,8 @@ export function solveCircuit(project, net, env, memo) {
   const conds = []; // [a,b,g]
   const srcs = []; // {a,b,V,g,id}
   const diodes = []; // {a,k,vf,g,id,led}
+  const bjts = []; // NPN {c,b,e,beta,id}
+  const fets = []; // Nch MOSFET {d,g,s,vth,gon,id}
   for (const part of project.parts) {
     const d = getDef(part.type);
     if (!d || !d.stamp) continue;
@@ -142,11 +145,15 @@ export function solveCircuit(project, net, env, memo) {
       gnd: (a) => conds.push([a, -1, 1e4]),
       src: (a, b, V, r, id) => srcs.push({ a, b, V, g: 1 / r, id: id ? pid + ':' + id : null }),
       D: (a, k, vf, ron, id, led) => diodes.push({ a, k, vf, g: 1 / ron, id: pid + ':' + id, led: !!led }),
+      Q: (cc, bb, e, beta, id) => bjts.push({ c: cc, b: bb, e, beta, id: pid + ':' + id }),
+      M: (dd, g, s, vth, ron, id) => fets.push({ d: dd, g, s, vth, gon: 1 / ron, id: pid + ':' + id }),
     };
     d.stamp(part, c);
   }
   const n = N;
   for (const dd of diodes) dd.on = memo.get(dd.id) || false;
+  for (const q of bjts) { const m = memo.get(q.id) || 0; q.on = m > 0; q.sat = m === 2; }
+  for (const m of fets) m.on = memo.get(m.id) || false;
   let x = new Float64Array(n);
   const A = new Float64Array(n * n), b = new Float64Array(n);
   const stamp = (a, bb, g) => {
@@ -165,6 +172,19 @@ export function solveCircuit(project, net, env, memo) {
       if (dd.on) { stamp(dd.a, dd.k, dd.g); inj(dd.a, dd.vf * dd.g); inj(dd.k, -dd.vf * dd.g); }
       else stamp(dd.a, dd.k, 1e-9);
     }
+    for (const q of bjts) {
+      if (!q.on) continue;
+      // B-E 接合（ダイオード）
+      stamp(q.b, q.e, BJT_GBE); inj(q.b, BJT_VBE * BJT_GBE); inj(q.e, -BJT_VBE * BJT_GBE);
+      if (q.sat) { stamp(q.c, q.e, BJT_GSAT); inj(q.c, BJT_VSAT * BJT_GSAT); inj(q.e, -BJT_VSAT * BJT_GSAT); }
+      else {
+        // 能動領域: Ic = β·Ib = gm·(Vb − Ve − Vbe)  （電圧制御電流源）
+        const gm = q.beta * BJT_GBE;
+        if (q.c >= 0) { if (q.b >= 0) A[q.c * n + q.b] += gm; if (q.e >= 0) A[q.c * n + q.e] -= gm; b[q.c] += gm * BJT_VBE; }
+        if (q.e >= 0) { if (q.b >= 0) A[q.e * n + q.b] -= gm; A[q.e * n + q.e] += gm; b[q.e] -= gm * BJT_VBE; }
+      }
+    }
+    for (const m of fets) if (m.on) stamp(m.d, m.s, m.gon);
     x = gauss(A, b, n);
     let changed = false;
     for (const dd of diodes) {
@@ -172,9 +192,28 @@ export function solveCircuit(project, net, env, memo) {
       const on = dd.on ? vd - dd.vf > -1e-9 : vd > dd.vf + 1e-9;
       if (on !== dd.on) { dd.on = on; changed = true; }
     }
+    for (const q of bjts) {
+      const vbe = V(q.b) - V(q.e), vce = V(q.c) - V(q.e);
+      const on = q.on ? vbe - BJT_VBE > -1e-9 : vbe > BJT_VBE + 1e-9;
+      let sat = q.sat;
+      if (!on) sat = false;
+      else if (!q.on) sat = vce < BJT_VSAT;
+      else if (!sat && vce < BJT_VSAT - 1e-9) sat = true;
+      else if (sat) {
+        const ib = BJT_GBE * (vbe - BJT_VBE), ic = BJT_GSAT * (vce - BJT_VSAT);
+        if (ic > q.beta * ib + 1e-12) sat = false;
+      }
+      if (on !== q.on || sat !== q.sat) { q.on = on; q.sat = sat; changed = true; }
+    }
+    for (const m of fets) {
+      const on = V(m.g) - V(m.s) > m.vth;
+      if (on !== m.on) { m.on = on; changed = true; }
+    }
     if (!changed) break;
   }
   for (const dd of diodes) memo.set(dd.id, dd.on);
+  for (const q of bjts) memo.set(q.id, q.on ? (q.sat ? 2 : 1) : 0);
+  for (const m of fets) memo.set(m.id, m.on);
 
   // 浮いているノード（どこにも駆動されていない）を検出
   const par = new Int32Array(n + 1).map((_, i) => i); // n = 基準(GND)
@@ -183,6 +222,8 @@ export function solveCircuit(project, net, env, memo) {
   for (const [a, bb, g] of conds) if (g > 1e-6) u(a, bb);
   for (const s of srcs) u(s.a, s.b);
   for (const dd of diodes) if (dd.on) u(dd.a, dd.k);
+  for (const q of bjts) if (q.on) { u(q.b, q.e); if (q.sat) u(q.c, q.e); }
+  for (const m of fets) if (m.on) u(m.d, m.s);
   const driven = new Uint8Array(n + 1);
   driven[f(n)] = 1;
   for (const s of srcs) if (s.V !== 0) driven[f(s.a < 0 ? n : s.a)] = 1;
@@ -197,6 +238,14 @@ export function solveCircuit(project, net, env, memo) {
   const dI = new Map(), sI = new Map();
   for (const dd of diodes) dI.set(dd.id, dd.on ? Math.max(0, dd.g * (V(dd.a) - V(dd.k) - dd.vf)) : 0);
   for (const s of srcs) if (s.id) sI.set(s.id, s.g * (s.V - (V(s.a) - V(s.b))));
+  for (const q of bjts) {
+    const ib = q.on ? Math.max(0, BJT_GBE * (V(q.b) - V(q.e) - BJT_VBE)) : 0;
+    const ic = !q.on ? 0 : q.sat ? BJT_GSAT * (V(q.c) - V(q.e) - BJT_VSAT) : q.beta * ib;
+    dI.set(q.id + 'b', ib);
+    dI.set(q.id + 'c', ic);
+    dI.set(q.id + 's', q.sat ? 1 : 0);
+  }
+  for (const m of fets) dI.set(m.id, m.on ? m.gon * (V(m.d) - V(m.s)) : 0);
   return { netV, floating, dI, sI, diodes };
 }
 
@@ -325,6 +374,7 @@ export class Sim {
       I: (id) => (v ? v.dI.get(pid + ':' + id) || 0 : 0),
       S: (id) => (v ? v.sI.get(pid + ':' + id) || 0 : 0),
       burned: (id) => this.burned.has(pid + ':' + id),
+      invalidate: () => { this.dirty = true; },
       floating: (pin) => { const i = ni(pin); return !v || i === undefined || !!v.floating[i]; },
       toneOf: (pin) => {
         if (!rt) return 0;

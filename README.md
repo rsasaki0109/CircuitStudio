@@ -13,16 +13,18 @@
   - 抵抗なしで LED をつなぐと **焼損**
   - ピンから 40mA を超えると警告、電源の **ショート** も検出
   - LED を逆向きにつなぐと光らない
+  - トランジスタ（遮断・増幅・飽和）、MOSFET、リレーで大電流や別電源の回路をスイッチング
   - 何もつながっていない入力ピンは **フローティング**（値が不安定）
 - **マイコン**: Arduino 風の C/C++ スケッチをそのまま実行
   - `pinMode` `digitalWrite` `digitalRead` `analogRead` `analogWrite`(PWM) `delay` `millis` `micros` `tone` `noTone`
   - `Serial.begin/print/println/available/read/readStringUntil/parseInt`
   - `Servo` / `LiquidCrystal_I2C` / `Adafruit_NeoPixel` ライブラリ、`pulseIn`、`map` `constrain` `random` `bitRead` など
   - 関数・配列（多次元）・`static` 変数・`#define`・整数の割り算 などに対応
-- **部品**: マイコンボード、ブレッドボード、抵抗、LED（6色）、RGB LED、タクトスイッチ、スライドスイッチ、ボリューム、光センサー(CdS)、電池、ブザー、DCモーター、サーボ、7セグLED、LCD 16×2 (I2C)、ネオピクセル、超音波距離センサー、温度センサー、電圧計、電流計
+- **部品**: マイコンボード、ブレッドボード、抵抗、LED（6色）、RGB LED、タクトスイッチ、スライドスイッチ、ボリューム、光センサー(CdS)、電池、ブザー、DCモーター、ダイオード、トランジスタ (NPN)、MOSFET (Nch)、リレー、サーボ、7セグLED、LCD 16×2 (I2C)、ネオピクセル、超音波距離センサー、温度センサー、電圧計、電流計
 - **シリアルモニタ**: 出力の表示と、マイコンへの文字列送信
+- **シリアルプロッタ**: `Serial.println` の数値をリアルタイムにグラフ化（`a:1, b:2` 形式で複数系列）
 - **保存と共有**: ブラウザへの自動保存、JSON ファイルの保存/読み込み、回路とコードを丸ごと含んだ **共有 URL**
-- **サンプル 16 種**: Lチカ、ボタン、ボリューム、信号機、7セグ、サーボ、メロディ、自動ライト、電池回路、RGB、シリアル通信、LCD、ネオピクセル、超音波パーキング警報、温度計
+- **サンプル 19 種**: Lチカ、ボタン、ボリューム、信号機、7セグ、サーボ、メロディ、自動ライト、電池回路、RGB、シリアル通信、LCD、ネオピクセル、超音波パーキング警報、温度計、シリアルプロッタ、トランジスタでモーター、リレー
 
 ## 使い方
 
@@ -38,7 +40,7 @@
 | 表示 | ホイールでズーム、空白をドラッグでスクロール、⤢ で全体表示 |
 | 元に戻す | `Ctrl` + `Z` / `Ctrl` + `Y` |
 
-URL に `#example=traffic` のように付けると、サンプルを直接開けます（`blink` `led` `button` `pot` `traffic` `seg7` `servo` `buzzer` `ldr` `battery` `rgb` `serial` `lcd` `neopixel` `ultrasonic` `thermo`）。
+URL に `#example=traffic` のように付けると、サンプルを直接開けます（`blink` `led` `button` `pot` `traffic` `seg7` `servo` `buzzer` `ldr` `battery` `rgb` `serial` `lcd` `neopixel` `ultrasonic` `thermo` `plotter` `transistor` `relay`）。
 
 ## GitHub Pages で公開する
 
@@ -69,15 +71,16 @@ npm test
 | ファイル | 役割 |
 | --- | --- |
 | `js/components.js` | 部品の定義（ピン配置・電気モデル・SVG 描画） |
-| `js/sim.js` | ネットリスト構築（配線・ブレッドボード内部接続・重なったピン）と DC 回路ソルバー（節点解析 + 区分線形ダイオード）。PWM は1フレーム内で時間平均 |
+| `js/sim.js` | ネットリスト構築（配線・ブレッドボード内部接続・重なったピン）と DC 回路ソルバー（節点解析 + 区分線形のダイオード・トランジスタ・MOSFET）。PWM は1フレーム内で時間平均 |
 | `js/transpiler.js` | Arduino スケッチ → 非同期 JavaScript への変換（行番号を保持）。`delay()` やループで処理を譲り、ブラウザが固まらないようにしています |
 | `js/runtime.js` | Arduino API と仮想時間スケジューラ（`millis()` は仮想時間。速度変更に対応） |
+| `js/plotter.js` | シリアルプロッタ（数値の抽出と Canvas 描画） |
 | `js/editor.js` | シンタックスハイライト付きの軽量コードエディタ |
 | `js/main.js` | 画面・操作・保存/共有 |
 | `js/examples.js` | サンプル回路とスケッチ |
 
 ## 制限事項
 
-- 回路は直流（DC）の定常状態として解いています。コンデンサの充放電やトランジスタなどの過渡応答は未対応です
+- 回路は直流（DC）の定常状態として解いています。コンデンサの充放電やコイルの逆起電力などの過渡応答は未対応です。トランジスタ・MOSFET は簡易的な区分線形モデルです
 - スケッチは本物の AVR マイコンではなく JavaScript に変換して実行します。`int` は 16 ビットではなく 32 ビットで、ポインタ・構造体・クラス定義・関数マクロ・割り込みは未対応です
 - `#include` は無視されます（`Servo` `Wire` `LiquidCrystal_I2C` `Adafruit_NeoPixel` は組み込みで利用可能）

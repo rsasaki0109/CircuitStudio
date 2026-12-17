@@ -151,5 +151,66 @@ await test('LCD・超音波センサー・温度センサーのサンプル', as
   assert.equal(c.lines[0].trim(), 'Temp: 24.8 C');
 });
 
+await test('トランジスタ・MOSFET・リレー・ダイオード', async () => {
+  const { getDef } = await import('../js/components.js');
+  let wi = 0;
+  const part = (id, type, x, y, props = {}) => ({ id, type, x, y, rot: 0, props: { ...getDef(type).defaults, ...props } });
+  const w = (a, b) => ({ id: 'w' + ++wi, a, b, pts: [] });
+  // 9V → 100Ω → C, E → GND, 5V → Rb → B
+  const npnCircuit = (rb, hfe = 150) => ({
+    parts: [part('b9', 'battery', 0, 0, { v: 9 }), part('b5', 'battery', 0, 100, { v: 6 }), part('rl', 'resistor', 200, 0, { r: 100 }), part('rb', 'resistor', 200, 100, { r: rb }), part('q', 'npn', 400, 200, { hfe })],
+    wires: [w('b9|+', 'rl|1'), w('rl|2', 'q|C'), w('q|E', 'b9|-'), w('b5|-', 'b9|-'), w('b5|+', 'rb|1'), w('rb|2', 'q|B')],
+  });
+  const solve = (proj) => { const sim = new Sim(); sim.setProject(proj); sim.frame(16); sim.frame(16); return sim; };
+  // 能動領域: Ib = (6-0.65)/(22k+20) ≈ 0.243mA → Ic ≈ 36mA
+  let sim = solve(npnCircuit(22000));
+  let r = sim.accessor(sim.project.parts.find((p) => p.id === 'q'));
+  assert.ok(Math.abs(r.I('qc') - 150 * r.I('qb')) < 1e-6 && r.I('qc') > 0.03 && r.I('qc') < 0.04, String(r.I('qc')));
+  assert.ok(r.V('C') - r.V('E') > 4, 'active Vce');
+  // 飽和: Ib ≈ 5mA → Ic は負荷で制限 ≈ 88mA, Vce ≈ 0.1V
+  sim = solve(npnCircuit(1000));
+  r = sim.accessor(sim.project.parts.find((p) => p.id === 'q'));
+  assert.ok(r.I('qs') > 0.5 && r.V('C') - r.V('E') < 0.2 && Math.abs(r.I('qc') - 0.0886) < 0.002, String(r.I('qc')));
+  // ベース開放 → OFF
+  const open = npnCircuit(1000); open.wires.pop();
+  sim = solve(open);
+  r = sim.accessor(sim.project.parts.find((p) => p.id === 'q'));
+  assert.ok(r.I('qc') < 1e-5);
+
+  // MOSFET: ゲート 6V → ON
+  const fet = (gate) => ({
+    parts: [part('b9', 'battery', 0, 0, { v: 9 }), part('b5', 'battery', 0, 100, { v: 6 }), part('rl', 'resistor', 200, 0, { r: 100 }), part('m', 'mosfet', 400, 200)],
+    wires: [w('b9|+', 'rl|1'), w('rl|2', 'm|D'), w('m|S', 'b9|-'), w('b5|-', 'b9|-'), w(gate, 'm|G')],
+  });
+  sim = solve(fet('b5|+'));
+  r = sim.accessor(sim.project.parts.find((p) => p.id === 'm'));
+  assert.ok(Math.abs(r.I('m') - 9 / 100.55) < 0.002, String(r.I('m')));
+  sim = solve(fet('b5|-'));
+  r = sim.accessor(sim.project.parts.find((p) => p.id === 'm'));
+  assert.ok(Math.abs(r.I('m')) < 1e-5);
+
+  // リレー: コイルに 6V → COM–NO がつながる。ダイオードは逆向きに流さない
+  const relay = (v) => ({
+    parts: [part('b', 'battery', 0, 0, { v }), part('k', 'relay', 300, 200), part('d', 'diode', 0, 300), part('r', 'resistor', 300, 400, { r: 100 })],
+    wires: [w('b|+', 'k|1'), w('b|-', 'k|2'), w('d|K', 'b|+'), w('d|A', 'b|-'), w('b|+', 'k|COM'), w('k|NO', 'r|1'), w('r|2', 'b|-')],
+  });
+  sim = solve(relay(6));
+  const k = sim.project.parts.find((p) => p.id === 'k');
+  assert.equal(sim.ui(k).on, true);
+  assert.ok(sim.accessor(sim.project.parts.find((p) => p.id === 'd')).I('d') === 0);
+  assert.ok(Math.abs(sim.accessor(k).V('NO') - sim.accessor(k).V('COM')) < 0.01);
+  sim = solve(relay(1.5));
+  assert.ok(!sim.ui(sim.project.parts.find((p) => p.id === 'k')).on);
+});
+
+await test('シリアルプロッタの行解析', async () => {
+  const { parsePlotLine } = await import('../js/plotter.js');
+  assert.deepEqual(parsePlotLine('pot:12, light:34.5'), [{ name: 'pot', value: 12 }, { name: 'light', value: 34.5 }]);
+  assert.deepEqual(parsePlotLine('1 2'), [{ name: '値1', value: 1 }, { name: '値2', value: 2 }]);
+  assert.deepEqual(parsePlotLine('距離: 27 cm'), [{ name: '距離', value: 27 }]);
+  assert.deepEqual(parsePlotLine('A0 = 512  電圧 = 2.50 V'), [{ name: 'A0', value: 512 }, { name: '電圧', value: 2.5 }]);
+  assert.deepEqual(parsePlotLine('リレー ON'), []);
+});
+
 console.log(`\n${n} tests passed`);
 process.exit(0);
