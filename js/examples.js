@@ -766,6 +766,8 @@ void loop() {
 }
 `));
 
+export { P, W, build, MCU, BB, bb, mcu, GND_TOP, bottomPower, ledOnD9 };
+
 export function getExample(id) {
   const e = EXAMPLES.find((x) => x.id === id);
   return e ? e.make() : null;

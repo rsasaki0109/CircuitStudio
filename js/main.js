@@ -4,6 +4,7 @@ import { Runtime } from './runtime.js';
 import { createEditor } from './editor.js';
 import { EXAMPLES, getExample } from './examples.js';
 import { Plotter } from './plotter.js';
+import { LESSONS, getLesson } from './lessons.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const $ = (s) => document.querySelector(s);
@@ -280,10 +281,25 @@ function fitView() {
   for (const p of project.parts) { const b = partBounds(p); x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1]); x1 = Math.max(x1, b[2]); y1 = Math.max(y1, b[3]); }
   for (const w of project.wires) for (const [x, y] of w.pts || []) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
   const pad = 40;
-  const z = Math.min(1.6, Math.max(0.2, Math.min((r.width - pad * 2) / (x1 - x0), (r.height - pad * 2 - 26) / (y1 - y0))));
-  view.z = z;
-  view.x = (r.width - (x1 - x0) * z) / 2 - x0 * z;
-  view.y = (r.height - 26 - (y1 - y0) * z) / 2 - y0 * z;
+  const fit = (left, top) => {
+    const W = r.width - left, H = r.height - top - 26;
+    const z = Math.min(1.6, Math.max(0.2, Math.min((W - pad * 2) / (x1 - x0), (H - pad * 2) / (y1 - y0))));
+    return { z, x: left + (W - (x1 - x0) * z) / 2 - x0 * z, y: top + (H - (y1 - y0) * z) / 2 - y0 * z };
+  };
+  let f = fit(0, 0);
+  // 課題カードが出ているときは、その右側（狭ければカードをたたんで下側）に収める
+  const card = $('#lesson');
+  if (!card.classList.contains('hidden')) {
+    const left = card.getBoundingClientRect().right - r.left;
+    f = r.width - left >= 320 ? fit(left, 0) : f;
+    if (f.z < 0.55) {
+      if (!card.dataset.min) { card.dataset.min = '1'; renderLesson(); }
+      f = fit(0, card.getBoundingClientRect().bottom - r.top);
+    }
+  }
+  view.z = f.z;
+  view.x = f.x;
+  view.y = f.y;
   applyView();
 }
 function zoomAt(cx, cy, factor) {
@@ -534,7 +550,7 @@ window.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key === 'Enter') { e.preventDefault(); run(); return; }
   if (mod && (e.key === 's' || e.key === 'S')) { e.preventDefault(); save(); toast('ブラウザに保存しました（ファイルにするには 💾 保存）'); return; }
-  if (e.key === 'Escape') { if (!$('#help').classList.contains('hidden')) { $('#help').classList.add('hidden'); return; } }
+  if (e.key === 'Escape') { for (const m of ['#help', '#lessons']) if (!$(m).classList.contains('hidden')) { $(m).classList.add('hidden'); return; } }
   if (isTyping(document.activeElement)) return;
   if (e.key === ' ') { spaceDown = true; e.preventDefault(); return; }
   if (e.key === 'Escape') { if (draft) cancelDraft(); else select(null); return; }
@@ -698,7 +714,14 @@ const serialEl = $('#serial');
 let serialBuf = [];
 const plotter = new Plotter($('#plotter'));
 let plotTab = false;
-function serialWrite(text, cls) { serialBuf.push([text, cls]); if (!cls) plotter.feed(text); }
+function serialWrite(text, cls) {
+  serialBuf.push([text, cls]);
+  if (!cls) {
+    plotter.feed(text);
+    lessonSerial += text;
+    if (lessonSerial.length > 20000) lessonSerial = lessonSerial.slice(-10000);
+  }
+}
 for (const b of document.querySelectorAll('.tab[data-tab]')) {
   b.addEventListener('click', () => {
     plotTab = b.dataset.tab === 'plotter';
@@ -749,6 +772,9 @@ async function run() {
   editor.clearError();
   $('#code-status').textContent = '';
   plotter.clear();
+  lessonSt = {};
+  lessonSerial = '';
+  if (lesson && !lessonPassed) setLessonStatus('確認中…');
   serialWrite(`--- 実行開始 ${new Date().toLocaleTimeString()} ---\n`, 'sys');
   if (!sim.mcuPart()) serialWrite('（マイコンボードが配置されていません。回路のみ動作します）\n', 'warn');
   const ok = await runtime.start(editor.value);
@@ -871,6 +897,7 @@ $('#file-input').addEventListener('change', async (e) => {
   } catch (err) { toast('読み込めませんでした: ' + err.message); }
 });
 $('#btn-new').addEventListener('click', () => {
+  closeLesson();
   if (project.parts.length > 1 && !confirm('現在の回路とコードを消して新しく始めますか？\n（必要なら先に 💾 保存してください）')) return;
   loadProject({ name: '新規', parts: [{ id: 'mcu', type: 'mcu', x: 40, y: 80 }, { id: 'bb', type: 'breadboard', x: 580, y: 80 }], wires: [], code: DEFAULT_CODE });
 });
@@ -888,6 +915,7 @@ exSel.addEventListener('change', () => {
   if (!id) return;
   if (project.parts.length > 1 && !confirm('サンプルを開くと現在の回路とコードは置き換わります。よろしいですか？')) return;
   const ex = EXAMPLES.find((x) => x.id === id);
+  closeLesson();
   loadProject(getExample(id));
   serialEl.textContent = '';
   plotter.clear();
@@ -932,6 +960,125 @@ function toast(msg) {
   if (saved) document.documentElement.style.setProperty('--right-w', saved);
 }
 
+
+/* ============================== lessons ============================== */
+const LESSON_KEY = 'circuitstudio.lesson', DONE_KEY = 'circuitstudio.lessons.done';
+let lesson = null, lessonSt = {}, lessonPassed = false, lessonSerial = '', lessonMsg = '';
+const doneSet = () => { try { return new Set(JSON.parse(localStorage.getItem(DONE_KEY) || '[]')); } catch { return new Set(); } };
+function markDone(id) { const d = doneSet(); d.add(id); localStorage.setItem(DONE_KEY, JSON.stringify([...d])); }
+
+function startLesson(id, { load = true } = {}) {
+  const l = getLesson(id);
+  if (!l) return;
+  if (runtime.running) stop();
+  lesson = l;
+  delete $('#lesson').dataset.min;
+  lessonSt = {};
+  lessonPassed = false;
+  lessonSerial = '';
+  localStorage.setItem(LESSON_KEY, id);
+  if (load) {
+    loadProject(l.make());
+    serialEl.textContent = '';
+    plotter.clear();
+  }
+  document.querySelector(`.tab[data-tab="monitor"]`).click();
+  renderLesson();
+  fitView();
+}
+function closeLesson() {
+  lesson = null;
+  localStorage.removeItem(LESSON_KEY);
+  $('#lesson').classList.add('hidden');
+}
+function renderLesson() {
+  const el = $('#lesson');
+  if (!lesson) { el.classList.add('hidden'); return; }
+  const idx = LESSONS.indexOf(lesson);
+  const done = doneSet().has(lesson.id);
+  el.classList.remove('hidden');
+  el.classList.toggle('cleared', lessonPassed);
+  el.innerHTML = `<div class="l-head">🎓 課題 ${idx + 1} / ${LESSONS.length}${done ? ' ✅' : ''}<span class="sp"></span>
+<button data-l="list" title="課題の一覧">一覧</button><button data-l="reset" title="この課題を最初からやり直す">やり直す</button><button data-l="min" title="たたむ">${el.dataset.min ? '▼' : '▲'}</button><button data-l="close" title="課題をやめる">×</button></div>
+<h3>${esc(lesson.title)}</h3>
+<div class="l-body"${el.dataset.min ? ' hidden' : ''}>
+<p>${esc(lesson.goal)}</p>
+<ol>${lesson.steps.map((s) => `<li>${s}</li>`).join('')}</ol>
+<details><summary>💡 ヒント</summary><p>${esc(lesson.hint)}</p></details>
+${lesson.answer ? `<details><summary>👀 答えを見る</summary><pre>${esc(lesson.answer)}</pre></details>` : ''}
+</div>
+<div class="l-status" id="l-status"></div>`;
+  if (lessonPassed) showLessonDone();
+  else setLessonStatus(runtime.running ? '確認中…' : '▶ 実行 して確かめよう');
+}
+function setLessonStatus(msg) {
+  const st = document.getElementById('l-status');
+  if (!st || lessonMsg === msg) return;
+  lessonMsg = msg;
+  st.className = 'l-status';
+  st.textContent = msg;
+}
+function showLessonDone() {
+  const st = document.getElementById('l-status');
+  if (!st) return;
+  lessonMsg = '';
+  const next = LESSONS[LESSONS.indexOf(lesson) + 1];
+  st.className = 'l-status done';
+  st.innerHTML = `🎉 クリア！<br>${next ? `<button class="btn" data-l="next">次の課題へ →</button>` : '<span style="font-weight:400">全課題クリア！おめでとう！ 📚 サンプルで さらに遊んでみよう</span>'}`;
+}
+function checkLesson() {
+  let res;
+  try { res = lesson.check({ sim, runtime, project, serial: lessonSerial }, lessonSt) || {}; }
+  catch (err) { console.error(err); return; }
+  if (res.done) {
+    lessonPassed = true;
+    markDone(lesson.id);
+    $('#lesson').classList.add('cleared');
+    showLessonDone();
+    confetti();
+    toast('🎉 クリア！');
+    return;
+  }
+  if (res.msg) setLessonStatus(res.msg);
+}
+function confetti() {
+  const colors = ['#ffd166', '#3ddc84', '#4fc3f7', '#ff6b6b', '#c792ea'];
+  for (let i = 0; i < 60; i++) {
+    const c = document.createElement('div');
+    c.className = 'confetti';
+    c.style.left = Math.random() * 100 + 'vw';
+    c.style.background = colors[i % colors.length];
+    c.style.animationDelay = Math.random() * 0.5 + 's';
+    c.style.animationDuration = 1.2 + Math.random() * 1.2 + 's';
+    document.body.appendChild(c);
+    setTimeout(() => c.remove(), 3200);
+  }
+}
+function openLessonList() {
+  const d = doneSet();
+  $('#lesson-list').innerHTML = LESSONS.map((l, i) => `<li class="${d.has(l.id) ? 'ok' : ''}"><button data-id="${l.id}"><span class="no">${d.has(l.id) ? '✓' : i + 1}</span><span>${esc(l.title)}<small>${esc(l.goal)}</small></span></button></li>`).join('');
+  $('#lessons').classList.remove('hidden');
+}
+$('#btn-lessons').addEventListener('click', openLessonList);
+$('#lessons').addEventListener('click', (e) => {
+  if (e.target.id === 'lessons' || e.target.closest('[data-close]')) { $('#lessons').classList.add('hidden'); return; }
+  const b = e.target.closest('button[data-id]');
+  if (!b) return;
+  if (project.parts.length > 1 && !(lesson && lesson.id !== b.dataset.id && lessonPassed) && !confirm('課題を始めると現在の回路とコードは置き換わります。よろしいですか？')) return;
+  $('#lessons').classList.add('hidden');
+  startLesson(b.dataset.id);
+});
+$('#lesson').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-l]');
+  if (!b) return;
+  const a = b.dataset.l;
+  if (a === 'list') openLessonList();
+  else if (a === 'close') closeLesson();
+  else if (a === 'next') startLesson(LESSONS[LESSONS.indexOf(lesson) + 1].id);
+  else if (a === 'reset') { if (confirm('この課題の回路とコードを最初の状態に戻しますか？')) startLesson(lesson.id); }
+  else if (a === 'min') { const el = $('#lesson'); if (el.dataset.min) delete el.dataset.min; else el.dataset.min = '1'; renderLesson(); }
+});
+
 /* ============================== main loop ============================== */
 let lastT = performance.now();
 let busy = false;
@@ -949,6 +1096,7 @@ async function frame(ts) {
     updateDynamic();
     updateAudio();
     flushSerial();
+    if (lesson && runtime.running && !lessonPassed) checkLesson();
     if (plotTab) plotter.draw();
     frameNo++;
     if (hoverKey && frameNo % 6 === 0) updateTip();
@@ -981,6 +1129,13 @@ async function boot() {
     catch { toast('共有リンクを読み込めませんでした'); }
   }
   const exm = /#example=(\w+)/.exec(location.hash);
+  const lm = /#lesson=(\w+)/.exec(location.hash);
+  if (!p && lm && getLesson(lm[1])) {
+    history.replaceState(null, '', location.pathname + location.search);
+    loadProject(getLesson(lm[1]).make());
+    startLesson(lm[1], { load: false });
+    p = project;
+  }
   if (!p && exm) {
     p = getExample(exm[1]);
     history.replaceState(null, '', location.pathname + location.search);
@@ -989,6 +1144,8 @@ async function boot() {
   if (!p) { try { const s = localStorage.getItem(STORE_KEY); if (s) p = JSON.parse(s); } catch { /* ignore */ } }
   if (!p || !Array.isArray(p.parts)) p = getExample('led');
   loadProject(p);
+  const savedLesson = localStorage.getItem(LESSON_KEY);
+  if (!lesson && !m && !exm && savedLesson && getLesson(savedLesson)) startLesson(savedLesson, { load: false });
   window.addEventListener('beforeunload', save);
   requestAnimationFrame(frame);
   if (!localStorage.getItem('circuitstudio.seenHelp')) {

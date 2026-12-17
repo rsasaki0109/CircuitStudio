@@ -212,5 +212,25 @@ await test('シリアルプロッタの行解析', async () => {
   assert.deepEqual(parsePlotLine('リレー ON'), []);
 });
 
+await test('課題: 出発点の回路は未完成で、クリア判定されない', async () => {
+  const { LESSONS } = await import('../js/lessons.js');
+  for (const l of LESSONS) {
+    const p = l.make();
+    const sim = new Sim();
+    sim.setProject(p);
+    let serial = '';
+    const rt = new Runtime(sim, { serial: (s) => (serial += s), error: (m) => { throw new Error(l.id + ': ' + m); }, warn() {}, stopped() {} });
+    await rt.start(p.code);
+    const st = {};
+    let done = false;
+    for (let t = 0; t < 1500; t += 16) {
+      await rt.runFrame(16); sim.frame(16);
+      if (l.check({ sim, runtime: rt, project: p, serial }, st).done) done = true;
+    }
+    rt.stop();
+    assert.equal(done, false, l.id);
+  }
+});
+
 console.log(`\n${n} tests passed`);
 process.exit(0);

@@ -22,6 +22,7 @@
     </label>
   </div>
   <div class="tb-group">
+    <button id="btn-lessons" class="btn lesson-btn" title="課題に挑戦しながら学ぶ">🎓 課題</button>
     <select id="examples" class="btn" title="サンプルを開く"><option value="">📚 サンプル…</option></select>
     <button id="btn-new" class="btn" title="新しいプロジェクト">＋ 新規</button>
     <button id="btn-share" class="btn" title="回路とコードを含んだURLをコピー">🔗 共有</button>
@@ -63,6 +64,7 @@
         <g id="layer-draft"></g>
       </g>
     </svg>
+    <div id="lesson" class="lesson hidden"></div>
     <div class="zoom-ctl">
       <button class="btn icon" id="zoom-in" title="拡大">＋</button>
       <button class="btn icon" id="zoom-out" title="縮小">－</button>
@@ -93,6 +95,7 @@
   <div class="modal-box">
     <button class="modal-close" data-close>×</button>
     <h2>⚡ CircuitStudio の使い方</h2>
+    <p class="help-start">はじめての人は、上の <b>🎓 課題</b> から順番に挑戦するのがおすすめです！</p>
     <div class="help-cols">
       <section>
         <h3>🔧 回路をつくる</h3>
@@ -132,6 +135,14 @@
       </section>
     </div>
     <p class="help-foot">ショートカット: <kbd>Ctrl</kbd>+<kbd>Z</kbd> 元に戻す ／ <kbd>Ctrl</kbd>+<kbd>Y</kbd> やり直し ／ <kbd>Ctrl</kbd>+<kbd>D</kbd> 複製 ／ <kbd>Ctrl</kbd>+<kbd>/</kbd> コメント切替 ／ <kbd>Esc</kbd> 配線取り消し</p>
+  </div>
+</div>
+<div id="lessons" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-box lessons-box">
+    <button class="modal-close" data-close>×</button>
+    <h2>🎓 課題に挑戦しよう</h2>
+    <p class="muted">順番にクリアしていくと、電子工作とプログラミングの基本が身につきます。実行すると自動で判定します。</p>
+    <ol id="lesson-list" class="lesson-list"></ol>
   </div>
 </div>
 <div id="toast" class="toast"></div>
