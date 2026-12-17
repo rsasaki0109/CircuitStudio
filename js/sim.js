@@ -133,6 +133,7 @@ export function solveCircuit(project, net, env, memo) {
   const diodes = []; // {a,k,vf,g,id,led}
   const bjts = []; // NPN {c,b,e,beta,id}
   const fets = []; // Nch MOSFET {d,g,s,vth,gon,id}
+  const caps = []; // コンデンサ {a,b,cap,id}
   for (const part of project.parts) {
     const d = getDef(part.type);
     if (!d || !d.stamp) continue;
@@ -147,8 +148,15 @@ export function solveCircuit(project, net, env, memo) {
       D: (a, k, vf, ron, id, led) => diodes.push({ a, k, vf, g: 1 / ron, id: pid + ':' + id, led: !!led }),
       Q: (cc, bb, e, beta, id) => bjts.push({ c: cc, b: bb, e, beta, id: pid + ':' + id }),
       M: (dd, g, s, vth, ron, id) => fets.push({ d: dd, g, s, vth, gon: 1 / ron, id: pid + ':' + id }),
+      C: (a, k, cap, id) => caps.push({ a, b: k, cap, id: pid + ':' + id }),
     };
     d.stamp(part, c);
+  }
+  // コンデンサ: 後退オイラー法のコンパニオンモデル（前回の電圧の電源 + 内部コンダクタンス C/dt）。
+  // dt = 0（プログラムからの読み取りなど）のときは、今の電圧のまま固定する。
+  for (const cp of caps) {
+    const v0 = (env.capV && env.capV.get(cp.id)) || 0;
+    srcs.push({ a: cp.a, b: cp.b, V: v0, g: env.dt > 0 ? cp.cap / env.dt : 1e3, id: cp.id });
   }
   const n = N;
   for (const dd of diodes) dd.on = memo.get(dd.id) || false;
@@ -246,7 +254,9 @@ export function solveCircuit(project, net, env, memo) {
     dI.set(q.id + 's', q.sat ? 1 : 0);
   }
   for (const m of fets) dI.set(m.id, m.on ? m.gon * (V(m.d) - V(m.s)) : 0);
-  return { netV, floating, dI, sI, diodes };
+  const capV = new Map();
+  for (const cp of caps) capV.set(cp.id, V(cp.a) - V(cp.b));
+  return { netV, floating, dI, sI, diodes, capV };
 }
 
 /* ------------------------------ Sim ------------------------------ */
@@ -257,12 +267,13 @@ export class Sim {
     this.memo = new Map();
     this.burned = new Set();
     this.uiState = new Map();
+    this.capV = new Map(); // コンデンサの電圧（時間とともに変化する状態）
     this.runtime = null; // Runtime（実行中のみ）
     this.readCache = null;
     this.dirty = true;
     this.view = null;
   }
-  setProject(p) { this.project = p; this.rebuild(); }
+  setProject(p) { this.project = p; this.capV.clear(); this.rebuild(); }
   rebuild() { this.net = buildNetlist(this.project); this.memo.clear(); this.dirty = true; }
   ui(part) {
     let s = this.uiState.get(part.id);
@@ -270,11 +281,13 @@ export class Sim {
     return s;
   }
   mcuPart() { return this.project.parts.find((p) => p.type === 'mcu') || null; }
-  env(phase) {
+  env(phase, dt = 0) {
     const mcu = this.mcuPart();
     const rt = this.runtime && this.runtime.running ? this.runtime : null;
     return {
       phase,
+      dt,
+      capV: this.capV,
       burned: this.burned,
       runtimeFor: (p) => (rt && mcu && p.id === mcu.id ? rt : null),
       ui: (p) => this.ui(p),
@@ -308,7 +321,11 @@ export class Sim {
     const dI = new Map(), sI = new Map();
     let floating = null;
     for (let k = 0; k < K; k++) {
-      const res = solveCircuit(this.project, this.net, this.env((k + 0.5) / K), this.memo);
+      const res = solveCircuit(this.project, this.net, this.env((k + 0.5) / K, dt / 1000 / K), this.memo);
+      if (dt > 0) {
+        for (const [id, v] of res.capV) this.capV.set(id, v);
+        if (res.capV.size) this.dirty = true; // 電圧が変わったので読み取りキャッシュを捨てる
+      }
       samples.push(res.netV);
       for (let i = 0; i < nc; i++) {
         const v = res.netV[i];

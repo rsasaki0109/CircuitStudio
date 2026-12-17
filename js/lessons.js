@@ -2,6 +2,7 @@
 // 各課題は「出発点の回路とコード」と、実行中に回路の実際の動きを調べる check() を持つ。
 // check(ctx, st) → { done, msg }   ctx: { sim, runtime, project, serial }   st: 課題ごとの作業用オブジェクト
 import { P, W, build, MCU, BB, bb, mcu, GND_TOP, bottomPower, ledOnD9 } from './examples.js';
+import { ultrasonicCm } from './components.js';
 
 const partsOf = (ctx, type) => ctx.project.parts.filter((p) => p.type === type);
 const ledI = (ctx, p) => ctx.sim.accessor(p).I('d');
@@ -13,6 +14,8 @@ const anyLed = (ctx) => {
 const burnedLed = (ctx) => partsOf(ctx, 'led').some((p) => ctx.sim.accessor(p).burned('d'));
 const pinOverCurrent = (ctx) => (ctx.sim.warnings || []).some((w) => w.includes('上限 40mA'));
 const ON = 0.002, OFF = 0.0005;
+// 7セグの点灯パターン (a〜g) → 数字
+const SEG_DIGITS = ['1111110', '0110000', '1101101', '1111001', '0110011', '1011011', '1011111', '1110000', '1111111', '1111011'];
 
 export const LESSONS = [
   {
@@ -290,6 +293,254 @@ void loop() {
       st.t = 0;
       if (v > 0.5 && !viaQ) return { msg: 'モーターに電圧はかかっていますが、トランジスタを通っていません' };
       return { msg: 'モーターが止まっています。D9 → 抵抗 → B、E → GND を確認しよう' };
+    },
+  },
+  {
+    id: 'servo',
+    title: 'サーボをボリュームで動かそう',
+    goal: 'ボリュームを回すと、サーボモーターが同じように 0〜180° 動くようにしましょう。',
+    steps: [
+      '<code>analogRead(A0)</code> でボリュームの値（0〜1023）を読む',
+      '<code>map(値, 0, 1023, 0, 180)</code> で角度に変換',
+      '<code>myServo.write(角度);</code> で動かす。▶ 実行して、つまみを端から端まで回そう',
+    ],
+    hint: 'サーボは「角度」を指定すると、その角度まで回って止まるモーターです。ラジコンやロボットの関節によく使われます。',
+    answer: `void loop() {
+  int value = analogRead(A0);
+  int angle = map(value, 0, 1023, 0, 180);
+  myServo.write(angle);
+  delay(15);
+}`,
+    make: () => build('課題7 サーボ', [MCU(), BB(), P('pot1', 'pot', 'h20', { value: 0.2 }), P('sv', 'servo', [1240, 400])], [
+      ...bottomPower(27, 26),
+      W(bb('j20'), bb('B-20'), 'black'), W(bb('j22'), bb('B+22'), 'red'),
+      W(bb('j21'), mcu('A0'), 'yellow', { pts: [[980, 440], [320, 440]] }),
+      W(bb('B-30'), 'sv|GND', '#7b4a1e'),
+      W(bb('B+30'), 'sv|VCC', 'red', { pts: [[1260, 380]] }),
+      W(mcu('D9'), 'sv|SIG', 'orange', { pts: [[260, 20], [1340, 20], [1340, 460], [1280, 460]] }),
+    ], `
+#include <Servo.h>
+
+// 🎓 課題7: ボリュームでサーボを動かそう
+
+Servo myServo;
+
+void setup() {
+  myServo.attach(9);   // 9番ピンにサーボの信号線
+}
+
+void loop() {
+  // TODO: A0 を読んで 0〜180 の角度に変換し、サーボを動かす
+
+}
+`),
+    check(ctx, st) {
+      const ang = ctx.runtime.servos.get(9);
+      if (ang == null) return { msg: 'サーボが動いていません（myServo.write を使おう）' };
+      const expect = (ctx.sim.readMcuPin(14).v / 5) * 180;
+      if (Math.abs(ang - expect) > 12) return { msg: `サーボ ${Math.round(ang)}° ／ ボリュームの位置は約 ${Math.round(expect)}° です` };
+      st.b = st.b || new Set();
+      st.b.add(Math.min(4, Math.floor(expect / 36)));
+      if (st.b.size >= 4) return { done: true };
+      return { msg: `いいね！つまみを端から端まで回してみよう（${st.b.size}/4）` };
+    },
+  },
+  {
+    id: 'seg7',
+    title: '7セグで 0〜9 を数えよう',
+    goal: '7セグメント LED に 0, 1, 2 … 9 を順番に表示しましょう。表示用の関数はもう用意してあります。',
+    steps: [
+      '<code>showDigit(数字);</code> で 7セグに数字を表示できます',
+      '<code>for (int n = 0; n < 10; n++) { … }</code> で 0〜9 をくり返し、それぞれ <code>delay(500);</code> で待つ',
+      '▶ 実行して 0〜9 が全部表示されればクリア（速度 ×2 にすると早く確かめられます）',
+    ],
+    hint: '7セグは 7本の LED（a〜g）の組み合わせで数字を作ります。digits[n] に「どの棒を光らせるか」が入っています。',
+    answer: `void loop() {
+  for (int n = 0; n < 10; n++) {
+    showDigit(n);
+    delay(500);
+  }
+}`,
+    make: () => build('課題8 7セグ', [MCU(), BB(), P('seg', 'seg7', 'c12'), P('r1', 'resistor', 'i14', { r: 100 })], [
+      W(mcu('D5'), bb('a16'), '#7e57c2', { y: 20 }),
+      W(mcu('D4'), bb('a15'), '#26a69a', { y: 30 }),
+      W(mcu('D3'), bb('a13'), '#ef6c00', { y: 40 }),
+      W(mcu('D2'), bb('a12'), '#1e88e5', { y: 50 }),
+      W(mcu('A0'), bb('j15'), '#fdd835', { y: 500 }),
+      W(mcu('A1'), bb('j13'), '#43a047', { y: 480 }),
+      W(mcu('A2'), bb('j12'), '#ec407a', { y: 460 }),
+      W(bb('j18'), bb('B-18'), 'black'),
+      W(mcu('GND2'), bb('B-30'), 'black', { y: 520 }),
+    ], `
+// 🎓 課題8: 7セグで 0〜9 を数えよう
+
+//              a  b  c   d   e   f  g
+int segPins[] = {4, 5, A0, A1, A2, 3, 2};
+
+int digits[10][7] = {
+  {1,1,1,1,1,1,0}, // 0
+  {0,1,1,0,0,0,0}, // 1
+  {1,1,0,1,1,0,1}, // 2
+  {1,1,1,1,0,0,1}, // 3
+  {0,1,1,0,0,1,1}, // 4
+  {1,0,1,1,0,1,1}, // 5
+  {1,0,1,1,1,1,1}, // 6
+  {1,1,1,0,0,0,0}, // 7
+  {1,1,1,1,1,1,1}, // 8
+  {1,1,1,1,0,1,1}  // 9
+};
+
+// 数字 n を 7セグに表示する
+void showDigit(int n) {
+  for (int i = 0; i < 7; i++) {
+    digitalWrite(segPins[i], digits[n][i]);
+  }
+}
+
+void setup() {
+  for (int i = 0; i < 7; i++) {
+    pinMode(segPins[i], OUTPUT);
+  }
+}
+
+void loop() {
+  // TODO: 0〜9 を順番に表示しよう
+
+}
+`),
+    check(ctx, st) {
+      const seg = partsOf(ctx, 'seg7')[0];
+      if (!seg) return { msg: '7セグがありません' };
+      const r = ctx.sim.accessor(seg);
+      const pat = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((k) => (r.I(k) > ON ? 1 : 0)).join('');
+      const d = SEG_DIGITS.indexOf(pat);
+      st.seen = st.seen || new Set();
+      if (d >= 0) st.seen.add(d);
+      if (st.seen.size === 10) return { done: true };
+      return { msg: st.seen.size ? `表示できた数字: ${[...st.seen].sort((a, b) => a - b).join(' ')}（${st.seen.size}/10）` : '7セグに数字が表示されるのを待っています…' };
+    },
+  },
+  {
+    id: 'ultrasonic',
+    title: '近づいたら LED で知らせよう',
+    goal: '超音波センサーで距離を測り、物が 20cm より近いときだけ LED を点けましょう。',
+    steps: [
+      '距離を測る関数 <code>readDistanceCm()</code> は用意済み',
+      '<code>if (cm < 20) { … } else { … }</code> で LED（9番ピン）を ON / OFF',
+      '▶ 実行して、センサーの青い基板を <b>ドラッグ</b>して距離を変えてみよう（近い・遠い の両方を確かめます）',
+    ],
+    hint: '超音波センサーは、音を出してから はね返ってくるまでの時間で距離を測ります。音速から 1cm あたり約 58µs（往復）です。',
+    answer: `void loop() {
+  long cm = readDistanceCm();
+  if (cm < 20) {
+    digitalWrite(LED, HIGH);
+  } else {
+    digitalWrite(LED, LOW);
+  }
+  delay(100);
+}`,
+    make: () => {
+      const [parts, wires] = ledOnD9('red');
+      return build('課題9 超音波', [MCU(), BB(), ...parts, P('us', 'ultrasonic', 'f20', { dist: 0.3 })], [
+        ...wires, GND_TOP(), ...bottomPower(),
+        W(bb('j20'), bb('B+20'), 'red'),
+        W(bb('j23'), bb('B-23'), 'black'),
+        W(mcu('A1'), bb('j21'), '#fb8c00', { y: 440 }),
+        W(mcu('A0'), bb('j22'), '#8e24aa', { y: 450 }),
+      ], `
+// 🎓 課題9: 物が 20cm より近いときだけ LED を点けよう
+
+const int TRIG = A1;
+const int ECHO = A0;
+const int LED = 9;
+
+long readDistanceCm() {
+  digitalWrite(TRIG, LOW);
+  delayMicroseconds(2);
+  digitalWrite(TRIG, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG, LOW);
+  return pulseIn(ECHO, HIGH) / 58;
+}
+
+void setup() {
+  pinMode(TRIG, OUTPUT);
+  pinMode(ECHO, INPUT);
+  pinMode(LED, OUTPUT);
+  Serial.begin(9600);
+}
+
+void loop() {
+  long cm = readDistanceCm();
+  Serial.println(cm);
+  // TODO: 20cm より近ければ LED を点灯、そうでなければ消灯
+
+  delay(100);
+}
+`);
+    },
+    check(ctx, st) {
+      const us = partsOf(ctx, 'ultrasonic')[0];
+      const l = anyLed(ctx);
+      if (!us || !l) return { msg: 'センサーか LED がありません' };
+      const cm = ultrasonicCm(us);
+      if (cm < 17) {
+        if (l.i > ON) st.near = true;
+        else return { msg: `${cm}cm（近い）なのに LED が消えています` };
+      } else if (cm > 23) {
+        if (l.i < OFF) st.far = true;
+        else return { msg: `${cm}cm（遠い）なのに LED が点いています` };
+      }
+      if (st.near && st.far) return { done: true };
+      return { msg: st.near ? 'いいね！ 遠ざけたときに消えるかも確かめよう' : st.far ? `いま ${cm}cm。センサーをドラッグして 20cm より近づけてみよう` : `いま ${cm}cm` };
+    },
+  },
+  {
+    id: 'capacitor',
+    title: 'コンデンサで LED をゆっくり消そう',
+    goal: 'ボタンを離しても、LED がすぐには消えず 0.5 秒以上光り続けるようにしましょう。使うのはコンデンサです（マイコンは使いません）。',
+    steps: [
+      '右下に置いてあるコンデンサ（2200µF）の <b>＋（左の足）</b>を、ボタンと抵抗の間の列（<b>8列目</b>, 下側）に配線',
+      'コンデンサの <b>−（右の足）</b>を、下の <b>青い − レール</b>に配線',
+      '▶ 実行してボタンを押す → 離す。LED がじわっと消えればクリア',
+    ],
+    hint: 'ボタンを押している間にコンデンサに電気がたまり、離すとその電気が抵抗と LED を通って少しずつ流れ出します。消えるまでの時間は 抵抗 × 容量（時定数）で決まります。',
+    make: () => build('課題10 コンデンサ', [BB(), P('sw1', 'button', 'f3'), P('c1', 'capacitor', [1000, 560], { uf: 2200 }),
+      P('r1', 'resistor', 'h8', { r: 470 }), P('led1', 'led', 'f12', { color: 'yellow' }), P('bat', 'battery', [700, 520], { v: 9 })], [
+      W(bb('j3'), bb('B+3'), 'red'),
+      W(bb('j5'), bb('j8'), 'orange', { y: 360 }),
+      W(bb('j13'), bb('B-13'), 'black'),
+      W('bat|-', bb('B-4'), 'black', { y: 500 }),
+      W('bat|+', bb('B+20'), 'red', { y: 500 }),
+    ], `
+// 🎓 課題10: コンデンサで LED をゆっくり消そう
+// この課題はマイコンを使いません。配線したら ▶ 実行 を押して、ボタンを押したり離したりしてみよう。
+
+void setup() {
+}
+
+void loop() {
+}
+`),
+    check(ctx, st) {
+      const l = anyLed(ctx);
+      const btn = partsOf(ctx, 'button')[0];
+      if (!l || !btn) return { msg: 'ボタンか LED がありません' };
+      const t = ctx.runtime.vt;
+      const pressed = !!ctx.sim.ui(btn).pressed;
+      if (pressed) { st.rel = null; st.pressed = true; return { msg: l.i > ON ? '光った！ボタンを離してみよう' : '押しているのに光りません。配線を確認しよう' }; }
+      if (st.pressed) { st.pressed = false; st.rel = t; }
+      if (st.rel != null) {
+        const dt = (t - st.rel) / 1000;
+        if (l.i > ON) {
+          if (dt >= 0.5) return { done: true };
+          return { msg: `光り続けている… ${dt.toFixed(1)} 秒` };
+        }
+        const res = `離してから ${dt.toFixed(2)} 秒で消えました。`;
+        st.rel = null;
+        st.last = res + (partsOf(ctx, 'capacitor').some((c) => Math.abs(ctx.sim.accessor(c).V('+') - ctx.sim.accessor(c).V('-')) > 0.5) ? '' : ' コンデンサに電気がたまっていないようです');
+      }
+      return { msg: st.last || 'ボタンを押して、離してみよう' };
     },
   },
 ];

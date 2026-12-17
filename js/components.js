@@ -630,6 +630,30 @@ def('diode', {
   },
 });
 
+def('capacitor', {
+  label: 'コンデンサ', cat: '基本', desc: '電気をためて、少しずつ放出します（電解コンデンサ）。足の長い + 側を高い電圧に。容量が大きいほど、抵抗が大きいほど ゆっくり充放電します（時定数 τ = R × C）。',
+  pins: [{ n: '+', x: 0, y: 0, l: '+ (長い足)' }, { n: '-', x: 20, y: 0, l: '− (帯の側)' }],
+  bbox: { x: -8, y: -40, w: 36, h: 44 },
+  defaults: { uf: 1000 },
+  props: [{ k: 'uf', label: '容量', type: 'select', options: [[1, '1µF'], [10, '10µF'], [100, '100µF'], [470, '470µF'], [1000, '1000µF'], [2200, '2200µF']] }],
+  stamp(p, c) { c.C(c.n('+'), c.n('-'), (+p.props.uf || 1000) * 1e-6, 'c'); },
+  warn(p, r) {
+    const v = r.V('+') - r.V('-');
+    if (v < -0.5) return ['電解コンデンサが逆向きです（足の長い + を高い電圧の側に）'];
+    if (v > 16) return ['コンデンサの耐圧 (16V) を超えています'];
+    return [];
+  },
+  svg(p, r) {
+    const v = r.V('+') - r.V('-');
+    const lv = clamp01(v / 9);
+    return `<path d="M0 0 V-8 M20 0 V-8" class="leg"/>
+<rect x="-6" y="-36" width="32" height="28" rx="5" fill="#1e4f9c" stroke="#123266"/>
+<rect x="-4" y="${-10 - 24 * lv}" width="22" height="${24 * lv}" fill="#4fc3f7" opacity=".45"/>
+<rect x="18" y="-36" width="8" height="28" rx="3" fill="#c7cfd9"/><text x="22" y="-18" class="pin-t" text-anchor="middle" fill="#123266">−</text>
+<text x="7" y="-19" class="pin-t" text-anchor="middle" fill="#fff">${Math.abs(v) < 0.05 ? (+p.props.uf || 1000) + 'µ' : v.toFixed(1) + 'V'}</text>`;
+  },
+});
+
 def('npn', {
   label: 'トランジスタ (NPN)', cat: '基本', desc: '小さなベース電流で大きなコレクタ電流を制御します（増幅率 hFE）。ベースには必ず抵抗を。足は左から E・B・C。',
   pins: [{ n: 'E', x: 0, y: 0, l: 'E エミッタ（GND側）' }, { n: 'B', x: 20, y: 0, l: 'B ベース（抵抗経由で制御信号）' }, { n: 'C', x: 40, y: 0, l: 'C コレクタ（負荷側）' }],
@@ -709,4 +733,4 @@ ${on ? '<circle cx="96" cy="-48" r="3" fill="#ff3b30"/>' : ''}`;
   },
 });
 
-export const PALETTE = ['mcu', 'breadboard', 'resistor', 'led', 'rgbled', 'button', 'switch', 'pot', 'ldr', 'battery', 'buzzer', 'motor', 'diode', 'npn', 'mosfet', 'relay', 'servo', 'seg7', 'lcd', 'neopixel', 'ultrasonic', 'tempsensor', 'voltmeter', 'ammeter'];
+export const PALETTE = ['mcu', 'breadboard', 'resistor', 'led', 'rgbled', 'button', 'switch', 'pot', 'ldr', 'battery', 'buzzer', 'motor', 'capacitor', 'diode', 'npn', 'mosfet', 'relay', 'servo', 'seg7', 'lcd', 'neopixel', 'ultrasonic', 'tempsensor', 'voltmeter', 'ammeter'];

@@ -766,6 +766,65 @@ void loop() {
 }
 `));
 
+ex('rc', '20. コンデンサの充電・放電グラフ', 'D8 → 1kΩ → コンデンサ。A0 で電圧を測り、充電と放電のカーブを 📈 プロッタで観察します。', () =>
+  build('コンデンサの充放電', [MCU(), BB(), P('r1', 'resistor', 'b10', { r: 1000 }), P('c1', 'capacitor', 'd14', { uf: 1000 })], [
+    GND_TOP(),
+    W(mcu('D8'), bb('a10'), 'orange', { y: 40 }),
+    W(bb('a15'), bb('T-15'), 'black'),
+    W(bb('e14'), bb('f14'), 'yellow'),
+    W(mcu('A0'), bb('j14'), 'yellow', { y: 440 }),
+  ], `
+// コンデンサの充電と放電をグラフで見よう（📈 プロッタ タブ）
+// 回路: D8 → 1kΩ → コンデンサ(+) 、コンデンサ(−) → GND。A0 でコンデンサの電圧を測ります。
+// 時定数 τ = R × C = 1000Ω × 0.001F = 1秒。1τ で約63%、5τ でほぼ満タンになります。
+// ヒント: 抵抗やコンデンサの値を変えると、カーブの速さが変わります。
+
+const int CHARGE = 8;
+unsigned long t0;
+bool charging = true;
+
+void setup() {
+  pinMode(CHARGE, OUTPUT);
+  digitalWrite(CHARGE, HIGH);   // 充電スタート
+  Serial.begin(9600);
+  t0 = millis();
+}
+
+void loop() {
+  if (millis() - t0 >= 5000) {  // 5秒ごとに 充電 ⇔ 放電
+    charging = !charging;
+    digitalWrite(CHARGE, charging ? HIGH : LOW);
+    t0 = millis();
+  }
+  float v = analogRead(A0) * 5.0 / 1023.0;
+  Serial.print("電圧:");
+  Serial.println(v);
+  delay(50);
+}
+`), { plotter: true });
+
+ex('fade', '21. コンデンサでゆっくり消える LED（マイコンなし）', 'ボタンを押して離すと、コンデンサにためた電気で LED がじわっと消えていきます。', () =>
+  build('ゆっくり消えるLED', [BB(), P('sw1', 'button', 'f3'), P('c1', 'capacitor', 'f8', { uf: 2200 }),
+    P('r1', 'resistor', 'h8', { r: 470 }), P('led1', 'led', 'f12', { color: 'yellow' }), P('bat', 'battery', [700, 520], { v: 9 })], [
+    W(bb('j3'), bb('B+3'), 'red'),
+    W(bb('j5'), bb('j8'), 'orange', { y: 360 }),
+    W(bb('j9'), bb('B-9'), 'black'),
+    W(bb('j13'), bb('B-13'), 'black'),
+    W('bat|-', bb('B-4'), 'black', { y: 500 }),
+    W('bat|+', bb('B+20'), 'red', { y: 500 }),
+  ], `
+// この回路はマイコンを使いません。ボタンを押して、離してみよう。
+// 押している間: 電池 → コンデンサに充電 & LED 点灯
+// 離した後:     コンデンサにたまった電気で LED が光り続け、だんだん暗くなる
+// ヒント: コンデンサの容量や抵抗の値を変えると、消えるまでの時間が変わります。
+
+void setup() {
+}
+
+void loop() {
+}
+`));
+
 export { P, W, build, MCU, BB, bb, mcu, GND_TOP, bottomPower, ledOnD9 };
 
 export function getExample(id) {

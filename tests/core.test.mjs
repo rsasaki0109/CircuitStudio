@@ -232,5 +232,31 @@ await test('課題: 出発点の回路は未完成で、クリア判定されな
   }
 });
 
+await test('コンデンサの充電は時定数 τ = RC に従う', async () => {
+  const { getDef } = await import('../js/components.js');
+  const part = (id, type, x, y, props = {}) => ({ id, type, x, y, rot: 0, props: { ...getDef(type).defaults, ...props } });
+  // 6V 電池（内部抵抗 0.5Ω）→ 1kΩ → 1000µF： τ ≈ 1.0005 s
+  const proj = {
+    parts: [part('b', 'battery', 0, 0, { v: 6 }), part('r', 'resistor', 200, 0, { r: 1000 }), part('c', 'capacitor', 400, 200, { uf: 1000 })],
+    wires: [{ id: 'w1', a: 'b|+', b: 'r|1', pts: [] }, { id: 'w2', a: 'r|2', b: 'c|+', pts: [] }, { id: 'w3', a: 'c|-', b: 'b|-', pts: [] }],
+  };
+  const sim = new Sim();
+  sim.setProject(proj);
+  for (let t = 0; t < 1000; t += 1) sim.frame(1);
+  const v = sim.capV.get('c:c');
+  const expect = 6 * (1 - Math.exp(-1 / 1.0005));
+  assert.ok(Math.abs(v - expect) < 0.02, `${v} vs ${expect}`);
+  // 16ms ステップでもほぼ同じ（後退オイラー法は安定）
+  const sim2 = new Sim();
+  sim2.setProject(proj);
+  for (let t = 0; t < 1008; t += 16) sim2.frame(16);
+  assert.ok(Math.abs(sim2.capV.get('c:c') - 6 * (1 - Math.exp(-1.008 / 1.0005))) < 0.1);
+  // プログラムからの読み取り (dt=0) では電圧は変わらない
+  const before = sim.capV.get('c:c');
+  sim.dirty = true;
+  sim.readMcuPin(0);
+  assert.equal(sim.capV.get('c:c'), before);
+});
+
 console.log(`\n${n} tests passed`);
 process.exit(0);

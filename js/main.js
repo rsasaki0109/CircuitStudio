@@ -848,6 +848,7 @@ $('#serial-form').addEventListener('submit', (e) => {
 async function run() {
   ensureAudio();
   sim.burned.clear();
+  sim.capV.clear();
   editor.clearError();
   $('#code-status').textContent = '';
   plotter.clear();
